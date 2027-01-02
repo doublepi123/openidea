@@ -15,6 +15,8 @@ mod single;
 mod structure;
 mod tsc_watch;
 mod unreal;
+mod unreal_database;
+mod unreal_flags;
 mod up_to_date;
 
 pub use android::AndroidSources;
@@ -35,6 +37,10 @@ pub use structure::{
 };
 pub use tsc_watch::{tsc_watch, tsc_watch_roots};
 pub use unreal::{EngineChanges, UnrealTarget, UnrealTargets, unreal_clean_plan, unreal_targets};
+pub use unreal_database::{
+    affects_unreal_database, generate_unreal_database, unreal_database_dir, unreal_database_is_current,
+};
+pub use unreal_flags::{CompileFlags, UnrealFlags};
 pub use up_to_date::{class_files_stamp, forget_menu_builds, menu_up_to_date, record_menu_build};
 
 use crate::process::{self, Stream};

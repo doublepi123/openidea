@@ -3989,6 +3989,8 @@ export const commands = {
 	 *  through Editor reloads, publishes failed tests to Problems and returns the completed run.
 	 */
 	unityRunTests: (mode: UnityTestMode, filter: string | null, request: RequestId) => typedError<UnityTestRun, IdeError>(__TAURI_INVOKE("unity_run_tests", { mode, filter, request })),
+	/**  Makes the compile database clangd reads for the open Unreal Engine project again, in the background. */
+	unrealRefreshCompileDatabase: () => typedError<null, IdeError>(__TAURI_INVOKE("unreal_refresh_compile_database")),
 	/**
 	 *  The targets of the Unreal Engine project in the open folder and what is built; `None` without
 	 *  C++ code or an engine. Reading them runs nothing; `query` asks UnrealBuildTool, which also

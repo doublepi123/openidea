@@ -126,18 +126,31 @@ fn ask_targets(dir: &Path, engine: &Path, cache: &Path, cancel: &CancellationTok
 
 /// Runs UnrealBuildTool and returns its output.
 fn ask(dir: &Path, engine: &Path, args: &[&str], cancel: &CancellationToken) -> IdeResult<String> {
-    let script = engine.join("Engine").join("Build").join("BatchFiles").join("Build.bat");
-    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-    let mut text = String::new();
-    let out = process::run_bounded(&script.to_string_lossy(), &args, dir, &Default::default(), cancel, |_, line| {
-        text.push_str(line);
-        text.push('\n');
-    })?;
-    if out.success {
+    let (success, text) = run_tool(dir, engine, args, cancel, |_| {})?;
+    if success {
         return Ok(text);
     }
     let last = text.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("UnrealBuildTool failed");
     Err(IdeError::internal(last.trim()))
+}
+
+/// Runs UnrealBuildTool: whether it succeeded, and its output.
+pub(super) fn run_tool(
+    dir: &Path,
+    engine: &Path,
+    args: &[&str],
+    cancel: &CancellationToken,
+    mut on_line: impl FnMut(&str),
+) -> IdeResult<(bool, String)> {
+    let script = engine.join("Engine").join("Build").join("BatchFiles").join("Build.bat");
+    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    let mut text = String::new();
+    let out = process::run_bounded(&script.to_string_lossy(), &args, dir, &Default::default(), cancel, |_, line| {
+        on_line(line);
+        text.push_str(line);
+        text.push('\n');
+    })?;
+    Ok((out.success, text))
 }
 
 /// Reads from a step's output what it would change in the engine.

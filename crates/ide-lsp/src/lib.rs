@@ -13,6 +13,7 @@ mod blade;
 mod caps;
 mod clang_tidy;
 mod closing_labels;
+mod compile_flags;
 mod compose;
 mod convert;
 mod doc_selectors;
@@ -77,6 +78,7 @@ mod watched_hold;
 mod xml_catalog;
 mod xml_comment;
 
+pub use compile_flags::{CompileFlags, CompileFlagsFn};
 pub use external_project::{LIBRARY_SCRIPT_BYTES_LIMIT, ScriptLibraries, script_lib_file};
 pub use injections::{InjectedRange, InjectionProvider, MAX_INJECTED_DOCUMENT_BYTES};
 pub use inspect::{CheckedServer, DocumentCheck, FileInspection, InspectHost, InspectOptions};
@@ -557,6 +559,7 @@ pub struct LspManager {
     locale_hook: RwLock<Option<Arc<LocaleFn>>>,
     maven_repository: RwLock<Option<Arc<MavenRepositoryFn>>>,
     requests_blocked_hook: RwLock<Option<Arc<RequestsBlockedFn>>>,
+    compile_flags_hook: RwLock<Option<Arc<compile_flags::CompileFlagsFn>>>,
     jdtls_workspace: Mutex<JdtlsWorkspace>,
     java_build_coordinator: RwLock<Arc<JavaBuildCoordinator>>,
     reconfigure_lock: tokio::sync::Mutex<()>,
@@ -690,19 +693,6 @@ fn rpc_err(server: &str, method: &str, e: RpcError) -> IdeError {
         RpcError::Timeout => IdeError::new(ErrorKind::Protocol, format!("{server}: {method}{TIMED_OUT}")),
         RpcError::Server { message, .. } => IdeError::new(ErrorKind::Protocol, format!("{server}: {message}")),
         RpcError::Protocol(m) => IdeError::new(ErrorKind::Protocol, format!("{server}: {m}")),
-    }
-}
-
-/// Sends the user's `didOpen` for `path`, closing a transient copy of the file
-/// first (one a references search opened).
-fn user_did_open(server: &Server, run: &Running, path: &Path, uri: &lsp::Uri, params: Value) {
-    if server.take_transient(path, run.generation)
-        && let Err(e) = run.peer.notify("textDocument/didClose", json!({ "textDocument": { "uri": uri } }))
-    {
-        tracing::debug!("{}: didClose: {e}", server.name);
-    }
-    if let Err(e) = run.peer.notify("textDocument/didOpen", params) {
-        tracing::debug!("{}: didOpen: {e}", server.name);
     }
 }
 
@@ -1019,6 +1009,7 @@ impl LspManager {
             locale_hook: RwLock::new(None),
             maven_repository: RwLock::new(None),
             requests_blocked_hook: RwLock::new(None),
+            compile_flags_hook: RwLock::new(None),
             jdtls_workspace: Mutex::new(Default::default()),
             java_build_coordinator: RwLock::new(Arc::default()),
             reconfigure_lock: tokio::sync::Mutex::new(()),
@@ -1705,7 +1696,7 @@ impl LspManager {
                     if let Some(run) = server.running() {
                         if run.opens_document(&d.language, &d.path) {
                             let language_id = self.languages.server_language_id(&d.language, &server.name);
-                            user_did_open(server, &run, &d.path, &d.uri, d.did_open_params(&language_id));
+                            self.user_did_open(server, &run, &d.path, &d.uri, d.did_open_params(&language_id));
                         }
                         attached.opened_gen = Some(run.generation);
                         opened.push((id, server.clone()));
@@ -2127,7 +2118,7 @@ impl LspManager {
                         d.servers.iter_mut().filter(|a| a.server.id == server.id && a.opened_gen != Some(generation))
                     {
                         if open_close {
-                            user_did_open(&server, &run, &d.path, &d.uri, params.clone());
+                            self.user_did_open(&server, &run, &d.path, &d.uri, params.clone());
                         }
                         a.opened_gen = Some(generation);
                         reopened.push(*id);
@@ -2495,12 +2486,26 @@ impl LspManager {
         }
     }
 
+    /// Sends the user's `didOpen` for `path`, closing a transient copy of the file
+    /// first (one a references search opened).
+    fn user_did_open(&self, server: &Server, run: &Running, path: &Path, uri: &lsp::Uri, params: Value) {
+        if server.take_transient(path, run.generation)
+            && let Err(e) = run.peer.notify("textDocument/didClose", json!({ "textDocument": { "uri": uri } }))
+        {
+            tracing::debug!("{}: didClose: {e}", server.name);
+        }
+        self.send_compile_flags(server, run, path);
+        if let Err(e) = run.peer.notify("textDocument/didOpen", params) {
+            tracing::debug!("{}: didOpen: {e}", server.name);
+        }
+    }
+
     fn open_attachment(&self, doc: &DocState, attachment: &mut Attached) {
         if let Some(run) = attachment.server.running() {
             if run.opens_document(&doc.language, &doc.path) {
                 let language_id = self.languages.server_language_id(&doc.language, &attachment.server.name);
                 let params = doc.did_open_params(&language_id);
-                user_did_open(&attachment.server, &run, &doc.path, &doc.uri, params);
+                self.user_did_open(&attachment.server, &run, &doc.path, &doc.uri, params);
             }
             attachment.opened_gen = Some(run.generation);
         }

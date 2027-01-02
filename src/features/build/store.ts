@@ -492,6 +492,19 @@ export async function startUnrealClean(dir: string, allowEngineChanges = false):
   return startUnrealClean(dir, true);
 }
 
+/** Has clangd's compile database of the open Unreal Engine project made again, in the background. */
+export async function refreshUnrealDatabase(): Promise<void> {
+  try {
+    await call(commands.unrealRefreshCompileDatabase());
+  } catch (e) {
+    notifications().notify({
+      level: "error",
+      title: tx("Cannot refresh the Unreal compile database"),
+      body: e instanceof IpcError ? e.message : String(e),
+    });
+  }
+}
+
 /** Notification titles of the command tasks; `null` reports errors and warnings like a build. */
 const TASK_SUMMARIES = {
   dotnetFormat: ["dotnet format completed", "dotnet format failed"],

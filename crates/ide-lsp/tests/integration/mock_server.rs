@@ -18769,3 +18769,36 @@ async fn a_rename_check_has_open_files_diagnosed_again_whether_it_succeeds_or_no
         assert_eq!(s.docs.lock()[&uri_of(&h.root.join("a.ts"))], "new();");
     }
 }
+
+/// clangd hears how a file is compiled before the file is opened, and again on request.
+#[tokio::test(flavor = "multi_thread")]
+async fn clangd_gets_the_flags_of_a_file_before_it_opens() {
+    let h = harness_for("cpp", "cpp", &[("clangd", incremental_caps()), ("other", incremental_caps())], &[]);
+    let flags = |path: &Path| {
+        path.ends_with("known.cpp").then(|| ide_lsp::CompileFlags {
+            directory: "/engine".into(),
+            command: vec!["clang-cl".into(), "/DKNOWN".into()],
+        })
+    };
+    h.mgr.set_compile_flags_hook(Box::new(flags));
+    h.open("known.cpp", "int a;");
+    h.wait_status("clangd", ServerStatus::Ready).await;
+    h.wait_status("other", ServerStatus::Ready).await;
+    h.open("unknown.cpp", "int b;");
+    let s = h.launcher.state("clangd");
+    eventually(|| s.notified("textDocument/didOpen").len() == 2).await;
+    let sent = || {
+        let changes = s.notified("workspace/didChangeConfiguration");
+        changes.into_iter().filter(|c| c["settings"].get("compilationDatabaseChanges").is_some()).collect::<Vec<_>>()
+    };
+    let path = h.root.join("known.cpp").to_string_lossy().into_owned();
+    let entry = json!({ "workingDirectory": "/engine", "compilationCommand": ["clang-cl", "/DKNOWN"] });
+    assert_eq!(sent(), [json!({ "settings": { "compilationDatabaseChanges": { path: entry } } })]);
+    let order: Vec<String> = s.notifications.lock().iter().map(|(m, _)| m.clone()).collect();
+    let open = order.iter().position(|m| m == "textDocument/didOpen").unwrap();
+    assert_eq!(order[open - 1], "workspace/didChangeConfiguration");
+
+    h.mgr.refresh_compile_flags();
+    eventually(|| sent().len() == 2).await;
+    assert_eq!(h.launcher.state("other").notified("workspace/didChangeConfiguration").len(), 1);
+}

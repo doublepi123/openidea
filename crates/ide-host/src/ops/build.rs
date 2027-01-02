@@ -803,6 +803,13 @@ pub async fn unreal_targets(host: &Host, window: &str, query: bool) -> IdeResult
     blocking(move || compile::unreal_targets(&root, &settings.unreal, cache.as_deref(), &token)).await
 }
 
+/// Makes the compile database clangd reads for the open Unreal Engine project again, in the background.
+#[command(trust = trusted)]
+pub async fn unreal_refresh_compile_database(host: &Host, window: &str) -> IdeResult<()> {
+    let database = host.project(window)?.unreal_database.clone();
+    database.ok_or_else(|| IdeError::unavailable("no project is open"))?.refresh()
+}
+
 /// Settings › CMake › Cache variables: the `CMakeCache.txt` of `build_dir` (relative to the
 /// project, or absolute), empty while that directory is not configured. Reading runs nothing.
 #[command(trust = always)]
@@ -2964,6 +2971,7 @@ pub(crate) async fn run_menu_build(
     let detected = project.detected_roots.read().clone();
     let config_dir = host.config_dir.clone();
     let token = host.begin_project_request(window, request);
+    let _database = project.unreal_database.as_ref().map(|database| database.hold());
     let launch_project = project.clone();
     let (service, data_dir, docker_dir) = (host.java_build.clone(), host.local_data_dir.clone(), host.data_dir.clone());
     let result = blocking(move || {
@@ -3769,6 +3777,7 @@ async fn run_file_plan(
     let (root, sink) = (project.root.clone(), project.sink.clone());
     let file = ide_core::project_roots::resolve(&root, &file);
     let token = host.begin_project_request(window, request);
+    let _database = project.unreal_database.as_ref().map(|database| database.hold());
     let result = blocking(move || {
         for path in clear {
             sink.emit(IdeEvent::Diagnostics {
@@ -5139,6 +5148,7 @@ ide_command::domain!(
     sbt_unlink_projects,
     toolchain_check,
     toolchains_detect,
+    unreal_refresh_compile_database,
     unreal_targets,
 );
 

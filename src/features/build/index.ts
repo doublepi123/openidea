@@ -25,6 +25,7 @@ import { revealSyncBuild, useBuildSync } from "@/platform/buildSync";
 import {
   BUILD_RUNNING,
   followLaunchBuild,
+  refreshUnrealDatabase,
   resetBuildRun,
   startBuild,
   startCompileFile,
@@ -201,6 +202,15 @@ export function activate(): () => void {
           const root = useProject.getState().project?.root;
           if (root) void startUnrealClean(root);
         },
+      },
+      {
+        id: "build.refreshUnrealDatabase",
+        title: "Refresh Unreal Compile Database",
+        description: "Asks UnrealBuildTool again how the project's C++ files are compiled, for code intelligence",
+        category: "Build",
+        when: `${WHEN} && unrealProject`,
+        keywords: ["unreal", "clangd", "compile_commands", "code intelligence", "false errors"],
+        run: () => void refreshUnrealDatabase(),
       },
       {
         id: "build.buildArtifacts",
