@@ -1334,6 +1334,40 @@ impl DbManager {
         Ok(())
     }
 
+    /// Atomically appends `source` to either the project data sources (`source.global == false`)
+    /// or the app-wide global data sources (`source.global == true`) under `plugin::EDIT`,
+    /// preserving all entries in the other scope (including global entries whose id is shadowed
+    /// by a project entry) and all plugin-owned or skipped entries.
+    pub async fn add_scoped_source(&self, source: DataSource) -> IdeResult<()> {
+        source.validate_pgpass()?;
+        source.validate_duck_lake()?;
+        if source.plugin_owner.is_some() {
+            return Err(IdeError::invalid("plugin-owned data sources cannot be added here"));
+        }
+        let global = source.global;
+        {
+            let _guard = plugin::EDIT.lock();
+            if global {
+                let Some((dir, _)) = &self.global else {
+                    return Err(IdeError::invalid("global data sources are not available here"));
+                };
+                let mut list = source::load_global(dir)?;
+                list.push(source);
+                source::save_global(dir, &list)?;
+            } else {
+                let mut list = source::load(&self.root)?;
+                list.push(source);
+                source::save(&self.root, &list)?;
+            }
+        }
+        if let Some(known) = self.on_disk.lock().as_mut()
+            && let Ok(current) = self.sources()
+        {
+            *known = current;
+        }
+        Ok(())
+    }
+
     /// Updates one scope of a source's visibility against its latest saved rules.
     pub fn save_source_visibility(&self, id: &str, available: &[String], change: DbVisibilityChange) -> IdeResult<()> {
         let _guard = plugin::EDIT.lock();
@@ -1570,6 +1604,62 @@ impl DbManager {
             return Err(IdeError::invalid("Review the external tunnel in the local Test Connection dialog"));
         }
         self.test_connection(source, password, ssh_secret, route::RouteUse::Test).await
+    }
+
+    /// Like [`Self::test`], for MCP tools: refuses JDBC, DuckLake and external tunnels, uses the
+    /// data source's own stored/session credentials (never taking a password over MCP), redacts
+    /// any stored or legacy URL password from both the version text and any error, and points
+    /// authentication failures to the Database tool window.
+    pub async fn test_redacting_password(&self, source: &DataSource) -> IdeResult<String> {
+        if source.external_tunnel.is_some() {
+            return Err(IdeError::invalid("Review the external tunnel in the local Test Connection dialog"));
+        }
+        if source.driver == DbDriver::Jdbc || source.duck_lake.is_some() {
+            return Err(IdeError::invalid(
+                "JDBC and DuckLake data sources cannot be tested through MCP; test them in the Database tool window",
+            ));
+        }
+        let resolved = source.resolved()?;
+        let effective = self.password(&resolved).await;
+        let redact = |mut text: String| {
+            let mut secrets = Vec::new();
+            if let Some(pw) = effective.as_deref()
+                && !pw.is_empty()
+            {
+                secrets.push(percent_encode_secret(pw));
+                secrets.push(pw.to_owned());
+            }
+            if let Some(url_pw) = resolved.url_password()
+                && !url_pw.is_empty()
+            {
+                secrets.push(percent_encode_secret(&url_pw));
+                secrets.push(url_pw);
+            }
+            secrets.sort_by_key(|a| std::cmp::Reverse(a.len()));
+            secrets.dedup();
+            for secret in secrets {
+                replace_secret_ascii_ci(&mut text, &secret);
+            }
+            text
+        };
+        match self.test_connection(&resolved, effective.clone(), None, route::RouteUse::Test).await {
+            Ok(version) => Ok(redact(version)),
+            Err(mut error) => {
+                error.message = redact(error.message);
+                if error.kind == ErrorKind::PermissionDenied {
+                    let hint = if resolved.driver != DbDriver::Sqlite
+                        && resolved.auth == DbAuth::UserPassword
+                        && effective.is_none()
+                    {
+                        "No password is set for this connection; enter it in the Database tool window, then test again."
+                    } else {
+                        "Check or enter the credentials in the Database tool window, then test again."
+                    };
+                    error.message = format!("{}. {hint}", error.message.trim_end_matches('.'));
+                }
+                Err(error)
+            }
+        }
     }
 
     pub async fn test_external_tunnel(&self, source: &DataSource, password: Option<String>) -> IdeResult<String> {
@@ -3634,6 +3724,32 @@ async fn cancellable<T>(
         biased;
         () = cancel.cancelled() => Err(IdeError::cancelled()),
         result = fut => result,
+    }
+}
+
+fn percent_encode_secret(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn replace_secret_ascii_ci(haystack: &mut String, needle: &str) {
+    if needle.is_empty() {
+        return;
+    }
+    let lowered = needle.to_ascii_lowercase();
+    let mut from = 0;
+    loop {
+        let Some(at) = haystack[from..].to_ascii_lowercase().find(&lowered) else { return };
+        let start = from + at;
+        haystack.replace_range(start..start + needle.len(), "<redacted>");
+        from = start + "<redacted>".len();
     }
 }
 
