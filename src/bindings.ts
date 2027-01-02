@@ -223,7 +223,7 @@ export const commands = {
 	/**  Removes a User or Workspace MCP server and returns the updated list. */
 	agentMcpRemove: (id: string) => typedError<McpServer_Serialize[], IdeError>(__TAURI_INVOKE("agent_mcp_remove", { id })),
 	/**  Creates or updates a User or Workspace MCP server and returns the updated list. */
-	agentMcpSave: (input: McpServerInput) => typedError<McpServer_Serialize[], IdeError>(__TAURI_INVOKE("agent_mcp_save", { input })),
+	agentMcpSave: (input: McpServerInput_Deserialize) => typedError<McpServer_Serialize[], IdeError>(__TAURI_INVOKE("agent_mcp_save", { input })),
 	/**
 	 *  Parses and saves one or more MCP servers from a pasted JSON snippet (`{"mcpServers": {...}}` or
 	 *  single server object).
@@ -5833,6 +5833,7 @@ export type AgentMcpServer_Deserialize = {
 	env?: { [key in string]: string },
 	url?: string | null,
 	headers?: { [key in string]: string },
+	oauth?: McpOauth_Deserialize | null,
 	/**
 	 *  Agent provider ids this server is enabled for (e.g. `["claude", "codex"]`);
 	 *  empty means enabled for all agents.
@@ -5853,6 +5854,7 @@ export type AgentMcpServer_Serialize = {
 	env?: { [key in string]: string },
 	url?: string | null,
 	headers?: { [key in string]: string },
+	oauth?: McpOauth_Serialize | null,
 	/**
 	 *  Agent provider ids this server is enabled for (e.g. `["claude", "codex"]`);
 	 *  empty means enabled for all agents.
@@ -18643,6 +18645,32 @@ export type McpKeyValue = {
 	value: string,
 };
 
+/**
+ *  The app the user registered for OpenIDEA at the authorization server of a remote MCP server, for
+ *  one that registers apps only by hand. Its secret is no setting: it is kept with the sign-ins.
+ */
+export type McpOauth = McpOauth_Serialize | McpOauth_Deserialize;
+
+/**
+ *  The app the user registered for OpenIDEA at the authorization server of a remote MCP server, for
+ *  one that registers apps only by hand. Its secret is no setting: it is kept with the sign-ins.
+ */
+export type McpOauth_Deserialize = {
+	clientId?: string,
+	/**  The port of `http://127.0.0.1:<port>/callback`, when the registration names one; otherwise any free one. */
+	callbackPort?: number | null,
+};
+
+/**
+ *  The app the user registered for OpenIDEA at the authorization server of a remote MCP server, for
+ *  one that registers apps only by hand. Its secret is no setting: it is kept with the sign-ins.
+ */
+export type McpOauth_Serialize = {
+	clientId: string,
+	/**  The port of `http://127.0.0.1:<port>/callback`, when the registration names one; otherwise any free one. */
+	callbackPort?: number | null,
+};
+
 /**  Result of testing/probing an MCP server (`initialize` + `tools/list`). */
 export type McpProbeResult = {
 	ok: boolean,
@@ -18744,7 +18772,10 @@ export type McpScope = "user" | "workspace";
 export type McpServer = McpServer_Serialize | McpServer_Deserialize;
 
 /**  Payload for creating or updating a user or workspace MCP server. */
-export type McpServerInput = {
+export type McpServerInput = McpServerInput_Serialize | McpServerInput_Deserialize;
+
+/**  Payload for creating or updating a user or workspace MCP server. */
+export type McpServerInput_Deserialize = {
 	id?: string | null,
 	name: string,
 	scope: McpScope,
@@ -18755,8 +18786,34 @@ export type McpServerInput = {
 	env?: McpKeyValue[],
 	url?: string | null,
 	headers?: McpKeyValue[],
+	oauth?: McpOauth_Deserialize | null,
+	/**  The secret of `oauth`; `None` keeps the saved one, an empty one forgets it. */
+	clientSecret?: string | null,
 	/**  Agent provider ids this server is enabled for; empty means enabled for all agents. */
 	agents?: string[],
+	/**  Canonical MCP registry server identifier when installed from an MCP registry. */
+	registryName?: string | null,
+	/**  Normalized MCP registry base URL when installed from an MCP registry. */
+	registryUrl?: string | null,
+};
+
+/**  Payload for creating or updating a user or workspace MCP server. */
+export type McpServerInput_Serialize = {
+	id: string | null,
+	name: string,
+	scope: McpScope,
+	transport: McpTransport,
+	enabled: boolean,
+	command: string | null,
+	args: string[],
+	env: McpKeyValue[],
+	url: string | null,
+	headers: McpKeyValue[],
+	oauth?: McpOauth_Serialize | null,
+	/**  The secret of `oauth`; `None` keeps the saved one, an empty one forgets it. */
+	clientSecret?: string | null,
+	/**  Agent provider ids this server is enabled for; empty means enabled for all agents. */
+	agents: string[],
 	/**  Canonical MCP registry server identifier when installed from an MCP registry. */
 	registryName?: string | null,
 	/**  Normalized MCP registry base URL when installed from an MCP registry. */
@@ -18986,6 +19043,9 @@ export type McpServer_Deserialize = {
 	env: McpKeyValue[],
 	url: string | null,
 	headers: McpKeyValue[],
+	oauth?: McpOauth_Deserialize | null,
+	/**  A client secret is saved for `url` and the client id of `oauth`. */
+	hasClientSecret?: boolean,
 	/**  Agent provider ids this server is enabled for; empty means enabled for all agents. */
 	agents?: string[],
 	/**  True when this Workspace server was added outside OpenIDEA and has not been approved yet. */
@@ -19012,6 +19072,9 @@ export type McpServer_Serialize = {
 	env: McpKeyValue[],
 	url: string | null,
 	headers: McpKeyValue[],
+	oauth?: McpOauth_Serialize | null,
+	/**  A client secret is saved for `url` and the client id of `oauth`. */
+	hasClientSecret: boolean,
 	/**  Agent provider ids this server is enabled for; empty means enabled for all agents. */
 	agents: string[],
 	/**  True when this Workspace server was added outside OpenIDEA and has not been approved yet. */

@@ -585,6 +585,21 @@
   font-size: var(--fs-small);
 }
 
+.secretRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.secretRow > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.portInput {
+  max-width: 140px;
+}
+
 .signInAddress {
   display: flex;
   flex-direction: column;

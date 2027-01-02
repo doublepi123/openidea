@@ -5,8 +5,8 @@
 
 use crate::acp::Negotiated;
 use crate::{
-    AgentMcpServer, McpDiscoveredServer, McpExternalSource, McpImportSelection, McpKeyValue, McpProbeResult, McpScope,
-    McpServer, McpServerInput, McpToolSummary, McpTransport,
+    AgentMcpServer, McpDiscoveredServer, McpExternalSource, McpImportSelection, McpKeyValue, McpOauth, McpProbeResult,
+    McpScope, McpServer, McpServerInput, McpToolSummary, McpTransport,
 };
 use ide_core::IpcPath;
 use serde_json::{Value, json};
@@ -66,6 +66,8 @@ fn to_mcp_server(scope: McpScope, name: &str, cfg: &AgentMcpServer) -> McpServer
         env: cfg.env.iter().map(|(k, v)| McpKeyValue { name: k.clone(), value: v.clone() }).collect(),
         url: cfg.url.clone(),
         headers: cfg.headers.iter().map(|(k, v)| McpKeyValue { name: k.clone(), value: v.clone() }).collect(),
+        oauth: cfg.oauth.clone(),
+        has_client_secret: false,
         agents: cfg.agents.clone(),
         unapproved: false,
         plugin_id: None,
@@ -318,6 +320,7 @@ pub fn apply_save(
                 env,
                 url: None,
                 headers: BTreeMap::new(),
+                oauth: None,
                 agents: normalize_agents_list(input.agents),
                 registry_name,
                 registry_url,
@@ -344,6 +347,7 @@ pub fn apply_save(
                 env: BTreeMap::new(),
                 url: Some(url.to_owned()),
                 headers,
+                oauth: input.oauth.and_then(normalize_oauth),
                 agents: normalize_agents_list(input.agents),
                 registry_name,
                 registry_url,
@@ -987,6 +991,12 @@ pub fn apply_import_selected(
     Ok(imported)
 }
 
+fn normalize_oauth(mut oauth: McpOauth) -> Option<McpOauth> {
+    oauth.client_id = oauth.client_id.trim().to_owned();
+    oauth.callback_port = oauth.callback_port.filter(|port| *port != 0);
+    (!oauth.client_id.is_empty()).then_some(oauth)
+}
+
 fn normalize_agents_list(agents: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     for a in agents {
@@ -1063,6 +1073,12 @@ fn parse_one_server_def(obj: &serde_json::Map<String, Value>) -> Option<AgentMcp
         env: parse_key_values_map(obj.get("env")),
         url,
         headers: parse_key_values_map(obj.get("headers")),
+        // As in Claude Code's `.mcp.json`. A secret next to it is left out: settings hold none.
+        oauth: obj
+            .get("oauth")
+            .filter(|_| transport != McpTransport::Stdio)
+            .and_then(|oauth| serde_json::from_value(oauth.clone()).ok())
+            .and_then(normalize_oauth),
         agents,
         registry_name: None,
         registry_url: None,
@@ -1316,6 +1332,8 @@ mod tests {
             env: Vec::new(),
             url: None,
             headers: Vec::new(),
+            oauth: None,
+            has_client_secret: false,
             agents: Vec::new(),
             unapproved: false,
             plugin_id: None,
@@ -1357,6 +1375,28 @@ mod tests {
     }
 
     #[test]
+    fn an_app_for_the_sign_in_is_read_from_json_without_its_secret() {
+        let parse = |oauth: &str, rest: &str| {
+            let text = format!(r#"{{"mcpServers": {{"a": {{{rest}, "oauth": {oauth}}}}}}}"#);
+            parse_mcp_json_text(&text, None).unwrap().remove("a").unwrap().oauth
+        };
+        let remote = r#""url": "https://a.test/mcp""#;
+        let app = McpOauth { client_id: "id".into(), callback_port: Some(8080) };
+        let secret = r#"{"clientId": " id ", "clientSecret": "s", "callbackPort": 8080}"#;
+        assert_eq!(parse(secret, remote), Some(app.clone()));
+        assert_eq!(parse(secret, r#""command": "npx""#), None);
+        for nothing in ["{}", "null", "true", r#"{"clientId": 1}"#, r#"{"callbackPort": 80}"#] {
+            assert_eq!(parse(nothing, remote), None, "{nothing}");
+        }
+        // One that can't be read doesn't take the server with it.
+        let server =
+            |oauth: &str| serde_json::from_str::<AgentMcpServer>(&format!(r#"{{"url": "u", "oauth": {oauth}}}"#));
+        assert_eq!(server(r#"{"clientId": "id", "callbackPort": 8080}"#).unwrap().oauth, Some(app));
+        assert_eq!(server(r#"{"callbackPort": 99999}"#).unwrap().oauth, None);
+        assert!(!serde_json::to_string(&server("null").unwrap()).unwrap().contains("oauth"));
+    }
+
+    #[test]
     fn crud_and_acp_filtering_by_scope_agent_and_transport() {
         let mut user = BTreeMap::new();
         let mut workspace = BTreeMap::new();
@@ -1376,6 +1416,8 @@ mod tests {
                 env: vec![McpKeyValue { name: "TOKEN".into(), value: "u1".into() }],
                 url: None,
                 headers: Vec::new(),
+                oauth: None,
+                client_secret: None,
                 agents: Vec::new(),
                 registry_name: None,
                 registry_url: None,
@@ -1398,6 +1440,8 @@ mod tests {
                 env: Vec::new(),
                 url: None,
                 headers: Vec::new(),
+                oauth: None,
+                client_secret: None,
                 agents: Vec::new(),
                 registry_name: None,
                 registry_url: None,
@@ -1420,6 +1464,8 @@ mod tests {
                 env: Vec::new(),
                 url: Some("https://example.com/mcp".into()),
                 headers: vec![McpKeyValue { name: "Authorization".into(), value: "Bearer secret".into() }],
+                oauth: None,
+                client_secret: None,
                 agents: vec!["claude".into()],
                 registry_name: None,
                 registry_url: None,

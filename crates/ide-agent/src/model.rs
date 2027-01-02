@@ -1772,7 +1772,7 @@ pub enum AgentEvent {
     },
 }
 
-pub use ide_core::settings::{AgentMcpServer, McpTransport};
+pub use ide_core::settings::{AgentMcpServer, McpOauth, McpTransport};
 
 /// Where an MCP server configuration is stored (`settings.toml` vs `.openidea/settings.toml`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
@@ -1804,6 +1804,12 @@ pub struct McpServer {
     pub env: Vec<McpKeyValue>,
     pub url: Option<String>,
     pub headers: Vec<McpKeyValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub oauth: Option<McpOauth>,
+    /// A client secret is saved for `url` and the client id of `oauth`.
+    #[serde(default)]
+    pub has_client_secret: bool,
     /// Agent provider ids this server is enabled for; empty means enabled for all agents.
     #[serde(default)]
     pub agents: Vec<String>,
@@ -1849,6 +1855,13 @@ pub struct McpServerInput {
     pub url: Option<String>,
     #[serde(default)]
     pub headers: Vec<McpKeyValue>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub oauth: Option<McpOauth>,
+    /// The secret of `oauth`; `None` keeps the saved one, an empty one forgets it.
+    #[serde(default)]
+    #[specta(optional)]
+    pub client_secret: Option<String>,
     /// Agent provider ids this server is enabled for; empty means enabled for all agents.
     #[serde(default)]
     pub agents: Vec<String>,

@@ -63,11 +63,14 @@ export async function signInInBrowser({
  * address on its own computer where nothing listens, and the user copies that address here.
  */
 export async function signInByAddress({
+  port = 0,
   path = "/callback",
   page,
   onPage,
   signal,
 }: {
+  /** The port of that address; 0: a random one. */
+  port?: number;
   path?: string;
   page: (redirectUri: string) => SignInPage | Promise<SignInPage>;
   /** Gets the page's address when it opens, and what takes the address the browser ends up at. */
@@ -75,14 +78,14 @@ export async function signInByAddress({
   signal: AbortSignal;
 }): Promise<{ redirectUri: string; query: string }> {
   // Of the ports no service has for itself.
-  const port = 49152 + Math.floor(Math.random() * 16384);
-  const redirectUri = `http://127.0.0.1:${port}${path}`;
+  const sentTo = port || 49152 + Math.floor(Math.random() * 16384);
+  const redirectUri = `http://127.0.0.1:${sentTo}${path}`;
   const opened = await page(redirectUri);
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     signal.addEventListener("abort", () => reject(signal.reason as Error), { once: true });
     onPage(opened.url, (address) => {
-      const query = answerAt(address, { port, path, state: opened.state });
+      const query = answerAt(address, { port: sentTo, path, state: opened.state });
       if (query !== null) resolve({ redirectUri, query });
       return query !== null;
     });

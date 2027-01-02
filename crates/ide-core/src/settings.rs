@@ -429,6 +429,18 @@ pub enum McpTransport {
     Sse,
 }
 
+/// The app the user registered for OpenIDEA at the authorization server of a remote MCP server, for
+/// one that registers apps only by hand. Its secret is no setting: it is kept with the sign-ins.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct McpOauth {
+    pub client_id: String,
+    /// The port of `http://127.0.0.1:<port>/callback`, when the registration names one; otherwise any free one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub callback_port: Option<u16>,
+}
+
 /// An MCP server passed to coding agents in `session/new`, `session/load` and `session/fork`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
@@ -449,6 +461,9 @@ pub struct AgentMcpServer {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub headers: BTreeMap<String, String>,
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Option::is_none")]
+    #[specta(optional, type = Option<McpOauth>)]
+    pub oauth: Option<McpOauth>,
     /// Agent provider ids this server is enabled for (e.g. `["claude", "codex"]`);
     /// empty means enabled for all agents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -473,6 +488,7 @@ impl Default for AgentMcpServer {
             env: BTreeMap::new(),
             url: None,
             headers: BTreeMap::new(),
+            oauth: None,
             agents: Vec::new(),
             registry_name: None,
             registry_url: None,

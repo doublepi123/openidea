@@ -263,7 +263,9 @@ An HTTP or SSE server that uses OAuth has **Sign In…** on its page in **Extern
 - A server with its own `Authorization` header uses that header and has no sign-in. A project server has to be approved first.
 - **Sign Out** and deleting the server forget the sign-in and ask the authorization server to end it.
 
-The authorization server has to register apps automatically (dynamic client registration) and support PKCE. Otherwise add an `Authorization` header with a token from the service. In a browser (`openidea-server --web`), the sign-in can't come back to OpenIDEA by itself: after you confirm, the browser shows an error for a page at `127.0.0.1`. Copy the address of that page, paste it on the server's page and click **Finish Sign-In**. In the phone app you can use a sign-in, but not start one.
+The authorization server has to support PKCE and register apps automatically (dynamic client registration). If it doesn't register them, register OpenIDEA in the service's settings yourself, click **Configure…** on the server's page and enter the **Client ID** the service gave you, and the **Client secret** if it gave one. The form shows the redirect address to register. If the service accepts only an address with a fixed port, set **Callback port** too. The secret is kept in the OS credential store for this server's address and this client ID, also for a project's server; the client ID and the port are saved with the server. In JSON they are `"oauth": { "clientId": "…", "callbackPort": 8080 }`, as in Claude Code's `.mcp.json`.
+
+Without a sign-in, add an `Authorization` header with a token from the service. In a browser (`openidea-server --web`), the sign-in can't come back to OpenIDEA by itself: after you confirm, the browser shows an error for a page at `127.0.0.1`. Copy the address of that page, paste it on the server's page and click **Finish Sign-In**. In the phone app you can use a sign-in, but not start one.
 
 ### Agent skills
 

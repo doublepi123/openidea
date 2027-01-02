@@ -152,6 +152,7 @@ function serializeServerToJson(server?: McpServer): string {
           ...(server.headers.length > 0
             ? { headers: Object.fromEntries(server.headers.map((kv) => [kv.name, kv.value])) }
             : {}),
+          ...(server.oauth ? { oauth: server.oauth } : {}),
         };
   if (!server.enabled) entry.disabled = true;
   if ((server.agents ?? []).length > 0) entry.agents = server.agents;
@@ -1199,6 +1200,14 @@ function ConfiguredServerDetail({
                   </span>
                 </>
               )}
+              {server.oauth?.clientId && (
+                <>
+                  <span className={masterStyles.metaLabel}>
+                    <T>Client ID</T>
+                  </span>
+                  <span className={clsx(masterStyles.metaValue, masterStyles.metaMono)}>{server.oauth.clientId}</span>
+                </>
+              )}
             </>
           )}
           <span className={masterStyles.metaLabel}>
@@ -1360,6 +1369,10 @@ function McpServerModal({
   const [envText, setEnvText] = useState(formatEnvLines(server?.env ?? []));
   const [url, setUrl] = useState(server?.url ?? "");
   const [headersText, setHeadersText] = useState(formatKeyValues(server?.headers ?? []));
+  const [clientId, setClientId] = useState(server?.oauth?.clientId ?? "");
+  const [portText, setPortText] = useState(String(server?.oauth?.callbackPort ?? ""));
+  /** `null` leaves the saved one as it is. */
+  const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [agentsText, setAgentsText] = useState((server?.agents ?? []).join(", "));
   const [jsonText, setJsonText] = useState(() => serializeServerToJson(server));
   const [saving, setSaving] = useState(false);
@@ -1374,11 +1387,23 @@ function McpServerModal({
     setAgentsText(next.join(", "));
   };
 
+  const callbackPort = /^\d+$/.test(portText.trim()) ? Number(portText) : null;
+  const portInvalid = !!portText.trim() && !(callbackPort && callbackPort < 65536);
+  // A saved secret belongs to one app at one address.
+  const secretSaved =
+    !!server?.hasClientSecret &&
+    clientSecret === null &&
+    url.trim() === server.url &&
+    clientId.trim() === server.oauth?.clientId;
+
   const canSave =
     !saving &&
     (editorTab === "json"
       ? jsonText.trim().length > 0 && !!backend.saveJson
-      : name.trim().length > 0 && (transport === "stdio" ? command.trim().length > 0 : url.trim().length > 0));
+      : name.trim().length > 0 &&
+        (transport === "stdio"
+          ? command.trim().length > 0
+          : url.trim().length > 0 && !(clientId.trim() && portInvalid)));
 
   const save = async () => {
     if (!canSave) return;
@@ -1401,6 +1426,11 @@ function McpServerModal({
         url: transport === "stdio" ? null : url.trim(),
         env: transport === "stdio" ? parseEnvLines(envText) : [],
         headers: transport === "stdio" ? [] : parseKeyValues(headersText),
+        oauth:
+          transport === "stdio" || !clientId.trim()
+            ? null
+            : { clientId: clientId.trim(), ...(callbackPort ? { callbackPort } : {}) },
+        clientSecret: clientSecret?.trim() ?? null,
         agents: selectedAgents,
       };
       onSaved(await backend.save(input));
@@ -1570,6 +1600,69 @@ function McpServerModal({
                     onChange={(e) => setHeadersText(e.target.value)}
                   />
                 </Field>
+                <Field
+                  id={`${id}-client`}
+                  label={<T>Client ID:</T>}
+                  hint={
+                    <>
+                      <T>
+                        For signing in to a service that doesn't register apps automatically. Register OpenIDEA there
+                        with this redirect address:
+                      </T>{" "}
+                      <code>{`http://127.0.0.1${callbackPort && !portInvalid ? `:${callbackPort}` : ""}/callback`}</code>
+                    </>
+                  }
+                >
+                  <Input
+                    id={`${id}-client`}
+                    mono
+                    value={clientId}
+                    placeholder={tx("Optional")}
+                    onChange={(e) => setClientId(e.target.value)}
+                  />
+                </Field>
+                {clientId.trim() && (
+                  <>
+                    <Field
+                      id={`${id}-secret`}
+                      label={<T>Client secret:</T>}
+                      hint={<T>Only if the service gave you one. It is kept in the OS credential store.</T>}
+                    >
+                      <div className={styles.secretRow}>
+                        <Input
+                          id={`${id}-secret`}
+                          type="password"
+                          value={clientSecret ?? ""}
+                          placeholder={secretSaved ? tx("Saved. Type to replace it.") : tx("Optional")}
+                          onChange={(e) => setClientSecret(e.target.value || null)}
+                        />
+                        {secretSaved && (
+                          <IconButton
+                            icon="trash"
+                            title={tx("Remove the saved secret")}
+                            onClick={() => setClientSecret("")}
+                          />
+                        )}
+                      </div>
+                    </Field>
+                    <Field
+                      id={`${id}-port`}
+                      label={<T>Callback port:</T>}
+                      hint={<T>Set one if the service accepts only an address with a fixed port.</T>}
+                    >
+                      <Input
+                        id={`${id}-port`}
+                        className={styles.portInput}
+                        mono
+                        inputMode="numeric"
+                        value={portText}
+                        invalid={portInvalid}
+                        placeholder={tx("Any free port")}
+                        onChange={(e) => setPortText(e.target.value)}
+                      />
+                    </Field>
+                  </>
+                )}
               </>
             )}
           </>

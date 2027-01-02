@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type {
   McpExternalSource,
   McpImportSelection,
@@ -461,6 +461,59 @@ describe("McpServersPage & IdeMcpServerPage (Agents › MCP)", () => {
     save();
     await waitFor(() => expect(backend.saved).toHaveLength(1));
     expect(backend.saved[0]).toMatchObject({ args, env });
+  });
+
+  describe("the app for signing in to a server", () => {
+    const REMOTE = { transport: "http", command: null, url: "https://mcp.example/mcp" } as const;
+    const APP = { ...REMOTE, oauth: { clientId: "app-1", callbackPort: 8080 }, hasClientSecret: true };
+    const type = (dialog: HTMLElement, label: string, value: string) =>
+      fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
+
+    it("is saved with its secret and port, and the form names the address to register", async () => {
+      const { backend, dialog, save } = await configure(REMOTE);
+      expect(dialog).toHaveTextContent("http://127.0.0.1/callback");
+      expect(within(dialog).queryByLabelText("Client secret:")).toBeNull();
+      type(dialog, "Client ID:", " app-1 ");
+      type(dialog, "Client secret:", "s3cret");
+      type(dialog, "Callback port:", "99999");
+      expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+      type(dialog, "Callback port:", "8080");
+      expect(dialog).toHaveTextContent("http://127.0.0.1:8080/callback");
+      save();
+      await waitFor(() => expect(backend.saved).toHaveLength(1));
+      expect(backend.saved[0]).toMatchObject({
+        oauth: { clientId: "app-1", callbackPort: 8080 },
+        clientSecret: "s3cret",
+      });
+    });
+
+    it("keeps a saved secret until it is replaced, removed or belongs to another address", async () => {
+      const { backend, dialog, save } = await configure(APP);
+      const secret = within(dialog).getByLabelText("Client secret:");
+      expect(secret).toHaveValue("");
+      expect(secret).toHaveAttribute("placeholder", "Saved. Type to replace it.");
+      type(dialog, "URL:", "https://else.example/mcp");
+      expect(secret).toHaveAttribute("placeholder", "Optional");
+      type(dialog, "URL:", REMOTE.url);
+      save();
+      await waitFor(() => expect(backend.saved).toHaveLength(1));
+      expect(backend.saved[0]).toMatchObject({ oauth: APP.oauth, clientSecret: null });
+    });
+
+    it("forgets a secret and an app that were cleared", async () => {
+      const first = await configure(APP);
+      fireEvent.click(within(first.dialog).getByRole("button", { name: "Remove the saved secret" }));
+      first.save();
+      await waitFor(() => expect(first.backend.saved).toHaveLength(1));
+      expect(first.backend.saved[0]).toMatchObject({ oauth: APP.oauth, clientSecret: "" });
+      cleanup();
+
+      const second = await configure(APP);
+      type(second.dialog, "Client ID:", "");
+      second.save();
+      await waitFor(() => expect(second.backend.saved).toHaveLength(1));
+      expect(second.backend.saved[0]!.oauth).toBeNull();
+    });
   });
 
   it("does not save arguments with an unclosed quote", async () => {
