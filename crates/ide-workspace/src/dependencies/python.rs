@@ -397,7 +397,7 @@ fn poetry_python_marker(constraint: &str) -> Option<String> {
 pub fn names_index(text: &str) -> bool {
     const OPTIONS: [&str; 3] = ["-i", "--index-url", "--extra-index-url"];
     const SOURCES: [&str; 3] = ["[[tool.uv.index]]", "[[tool.poetry.source]]", "[[tool.pdm.source]]"];
-    let named = logical_lines(text).into_iter().any(|(line, _)| {
+    let named = logical_lines(text).any(|(line, _)| {
         let line = strip_comment(&line).trim();
         // pip accepts multiple options on one logical line, including a local wheelhouse
         // together with --no-index. Do not confuse a comment or a package name with an option.
@@ -848,9 +848,10 @@ fn requirements_txt(
                     if requirement.is_some() {
                         out.options.extend(nested.options);
                     }
-                } else {
+                } else if requirement.is_some() || is_local(value) {
                     // An unreadable, remote or excessive-depth include may contain global
                     // routing options. Do not resolve names against public metadata blindly.
+                    // A remote constraints file is a published list of versions (Airflow's), not a route.
                     out.blocks_public_index = true;
                 }
                 if constraint.is_some() {

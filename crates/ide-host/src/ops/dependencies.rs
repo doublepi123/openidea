@@ -1840,7 +1840,8 @@ localRepository = "{}"
             assert!(found.is_empty(), "offline requirements must not use public metadata");
         }
         let path = root.join("requirements-public.txt");
-        std::fs::write(&path, "# --no-index\n-r public.txt\nrequests==1.0.0\n").unwrap();
+        let text = "# --no-index\n-r public.txt\n-c https://example.invalid/constraints.txt\nrequests==1.0.0\n";
+        std::fs::write(&path, text).unwrap();
         let info = project.documents.open(&path).unwrap();
         let found = dependency_versions(&host, "main", info.id, None, RequestId(591)).await.unwrap();
         assert_eq!(found.len(), 1);
