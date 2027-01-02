@@ -27034,6 +27034,10 @@ export type UnrealEngine = {
 	id: string,
 	/**  Absolute engine root. */
 	root: string,
+	/**  `5.9.1`, or `5.9` without a patch; `None` when the engine's `Build.version` can't be read. */
+	version: string | null,
+	/**  Built from source, not installed by Epic's launcher. */
+	sourceBuild: boolean,
 };
 
 /**  A platform and the configurations a kind of target can be built in for it. */

@@ -82,6 +82,8 @@ export interface ProjectNode {
   icon?: string;
   /** Grey text after the label ("library root"). */
   detail?: string;
+  /** More about `detail`, for its tooltip. */
+  detailHint?: string;
   /** Untranslated text after `detail`. */
   note?: string;
   /** A node grouping other nodes, without a folder of its own ("External Libraries"). */

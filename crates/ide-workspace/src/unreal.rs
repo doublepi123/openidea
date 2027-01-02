@@ -46,6 +46,10 @@ pub struct UnrealEngine {
     pub id: String,
     /// Absolute engine root.
     pub root: String,
+    /// `5.9.1`, or `5.9` without a patch; `None` when the engine's `Build.version` can't be read.
+    pub version: Option<String>,
+    /// Built from source, not installed by Epic's launcher.
+    pub source_build: bool,
 }
 
 /// The `.uproject` directly inside `root`, picked by name order when a folder has several.
@@ -104,9 +108,19 @@ pub fn detect(root: &Path) -> Option<UnrealProjectInfo> {
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|json| json.get("EngineAssociation")?.as_str().map(|v| v.trim().to_owned()))
         .filter(|v| !v.is_empty());
-    let engine = engine::locate(root, association.as_deref())
-        .map(|found| UnrealEngine { id: found.id, root: found.root.to_string_lossy().into_owned() });
+    let engine = engine::locate(root, association.as_deref()).map(UnrealEngine::from);
     Some(UnrealProjectInfo { engine })
+}
+
+impl From<engine::EngineInstall> for UnrealEngine {
+    fn from(found: engine::EngineInstall) -> Self {
+        Self {
+            version: engine::version(&found.root),
+            source_build: !engine::is_installed_build(&found.root),
+            root: found.root.to_string_lossy().into_owned(),
+            id: found.id,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -144,6 +158,24 @@ mod tests {
         // A named engine is the one to use, also when it isn't there.
         write(&file, r#"{"FileVersion":3,"EngineAssociation":"no-such-engine"}"#);
         assert_eq!(detect(&project).unwrap().engine, None);
+    }
+
+    #[test]
+    fn an_engine_has_its_version_and_says_whether_it_was_built_from_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("UE");
+        let info = |id: &str| {
+            let engine = UnrealEngine::from(engine::EngineInstall { id: id.to_owned(), root: root.clone() });
+            (engine.id, engine.version, engine.source_build)
+        };
+        let guid = "{B08248DC-47EA-1622-BD98-A999DA6C1220}";
+        let version = root.join("Engine/Build/Build.version");
+        write(&version, r#"{"MajorVersion":5,"MinorVersion":9,"PatchVersion":0}"#);
+        assert_eq!(info(guid), (guid.to_owned(), Some("5.9".to_owned()), true));
+        write(&root.join("Engine/Build/InstalledBuild.txt"), "");
+        assert_eq!(info("5.9"), ("5.9".to_owned(), Some("5.9".to_owned()), false));
+        write(&version, "{");
+        assert_eq!(info("5.9"), ("5.9".to_owned(), None, false));
     }
 
     #[test]

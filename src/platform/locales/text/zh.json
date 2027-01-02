@@ -14169,6 +14169,7 @@
   "Unreal": "Unreal 项目",
   "Unreal Engine": "Unreal Engine",
   "Unreal · engine not found": "Unreal · 未找到引擎",
+  "Unreal {0} (source build)": "Unreal {0}（源码构建）",
   "Unregistered roots": "未注册的根目录",
   "Unrelated branches {baseName} {headBranch}": "不相关的分支 {baseName} {headBranch}",
   "Unresolve": "取消解决",

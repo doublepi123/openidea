@@ -11162,5 +11162,7 @@
   "This allows the plugin to transfer and manage files over SFTP on this host.": "This allows the plugin to transfer and manage files over SFTP on this host.",
   "Allow {name} to use SSH host {target}?": "Allow {name} to use SSH host {target}?",
   "OpenIDEA uses your saved SSH configuration and keychain without sharing passwords or private keys with the plugin.": "OpenIDEA uses your saved SSH configuration and keychain without sharing passwords or private keys with the plugin.",
-  "Could not revoke SSH host {target} for {name}": "Could not revoke SSH host {target} for {name}"
+  "Could not revoke SSH host {target} for {name}": "Could not revoke SSH host {target} for {name}",
+  "Unreal · engine not found": "Unreal · engine not found",
+  "Unreal {0} (source build)": "Unreal {0} (source build)"
 }

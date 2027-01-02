@@ -581,7 +581,7 @@ const Row = memo(function Row({
   // IDEA dims the icon of excluded folders only; git-ignored ones just get the ignored colour.
   const dimIcon = node.excluded || unavailable;
   const showUnavailableDetail = unavailable && node.root && !node.icon;
-  const fullDetail = detail && note ? `${detail} · ${note}` : detail;
+  const fullDetail = detail && [detail, note, node.detailHint].filter(Boolean).join(" · ");
   const detailTitle = showUnavailableDetail
     ? fullDetail
       ? `${fullDetail} · ${tx("unavailable")}`
