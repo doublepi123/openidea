@@ -789,7 +789,7 @@ pub async fn dependency_versions(
             }
             let manifest = python::manifest(snap.path.as_ref(), &snap.text, &|path| std::fs::read_to_string(path).ok());
             if !manifest.requirements.is_empty() {
-                if !public_registries || python::names_index(&snap.text) {
+                if !public_registries || python::names_index(&snap.text) || manifest.blocks_public_index {
                     return Ok(Vec::new());
                 }
                 let private = std::sync::OnceLock::new();
@@ -818,6 +818,11 @@ pub async fn dependency_versions(
                     }
                     if cancel.is_cancelled() {
                         return Err(IdeError::cancelled());
+                    }
+                    // The cache is shared across projects; a fresh public entry must not
+                    // override this project's configured index policy.
+                    if private_index()? {
+                        return Ok(Vec::new());
                     }
                     let versions = cache.versions(&source, &dependency.package, &cancel)?;
                     let update = match specifier.as_deref() {
@@ -1587,6 +1592,7 @@ localRepository = "{}"
         std::fs::write(&path, text).unwrap();
         let host = Host::new(HostConfig { local_data_dir: base.join("local"), ..HostConfig::for_test(&base) });
         let project = host.open_project("main", &root).unwrap();
+        project.trusted.store(true, std::sync::atomic::Ordering::Release);
         let info = project.documents.open(&path).unwrap();
         // `django` differs from the manifest's `Django` in case: the cache key normalizes names.
         for package in ["requests", "django"] {
@@ -1632,6 +1638,7 @@ localRepository = "{}"
         std::fs::write(&path, text).unwrap();
         let host = Host::new(HostConfig { local_data_dir: base.join("local"), ..HostConfig::for_test(&base) });
         let project = host.open_project("main", &root).unwrap();
+        project.trusted.store(true, std::sync::atomic::Ordering::Release);
         let info = project.documents.open(&path).unwrap();
         for package in ["requests", "typing_extensions"] {
             host.dependency_versions.versions(&CachedPypi, package, &CancellationToken::new()).unwrap();
@@ -1668,6 +1675,7 @@ localRepository = "{}"
         std::fs::write(&path, text).unwrap();
         let host = Host::new(HostConfig { local_data_dir: base.join("local"), ..HostConfig::for_test(&base) });
         let project = host.open_project("main", &root).unwrap();
+        project.trusted.store(true, std::sync::atomic::Ordering::Release);
         let info = project.documents.open(&path).unwrap();
         for package in ["requests", "django", "pytest"] {
             host.dependency_versions.versions(&CachedPypi, package, &CancellationToken::new()).unwrap();
@@ -1717,6 +1725,7 @@ localRepository = "{}"
         std::fs::write(&path, text).unwrap();
         let host = Host::new(HostConfig { local_data_dir: base.join("local"), ..HostConfig::for_test(&base) });
         let project = host.open_project("main", &root).unwrap();
+        project.trusted.store(true, std::sync::atomic::Ordering::Release);
         let info = project.documents.open(&path).unwrap();
         for package in ["requests", "django", "pytest"] {
             host.dependency_versions.versions(&CachedPypi, package, &CancellationToken::new()).unwrap();
@@ -1796,6 +1805,91 @@ localRepository = "{}"
         let source = PypiSource { private_index: &|| Ok(true) };
         let error = source.fetch("acme-internal", &CancellationToken::new()).unwrap_err();
         assert!(error.message.contains("another index"), "{error:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn python_offline_requirements_do_not_offer_public_versions() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = ide_core::canonicalize(temp.path()).unwrap();
+        let root = base.join("project");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("offline.txt"), "--find-links ./wheelhouse --no-index\n").unwrap();
+        std::fs::write(root.join("nested.txt"), "-r offline.txt\n").unwrap();
+        std::fs::write(root.join("public.txt"), "--index-url https://pypi.org/simple\n").unwrap();
+        let host = Host::new(HostConfig { local_data_dir: base.join("local"), ..HostConfig::for_test(&base) });
+        let project = host.open_project("main", &root).unwrap();
+        project.trusted.store(true, std::sync::atomic::Ordering::Release);
+        host.dependency_versions.versions(&CachedPypi, "requests", &CancellationToken::new()).unwrap();
+        for (i, text) in [
+            "--no-index\n--find-links ./wheelhouse\nrequests==1.0.0\n",
+            "-r offline.txt\nrequests==1.0.0\n",
+            "-r nested.txt\nrequests==1.0.0\n",
+            "-c offline.txt\nrequests==1.0.0\n",
+            "-r missing.txt\nrequests==1.0.0\n",
+            "-r https://example.invalid/requirements.txt\nrequests==1.0.0\n",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = root.join(format!("requirements-{i}.txt"));
+            std::fs::write(&path, text).unwrap();
+            let info = project.documents.open(&path).unwrap();
+            let found = dependency_versions(&host, "main", info.id, None, RequestId(580 + i as u32)).await.unwrap();
+            assert!(found.is_empty(), "offline requirements must not use public metadata");
+        }
+        let path = root.join("requirements-public.txt");
+        std::fs::write(&path, "# --no-index\n-r public.txt\nrequests==1.0.0\n").unwrap();
+        let info = project.documents.open(&path).unwrap();
+        let found = dependency_versions(&host, "main", info.id, None, RequestId(591)).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].versions, ["3.0.0", "2.32.3"]);
+        let path = root.join("pyproject.toml");
+        std::fs::write(&path, "[project]\ndependencies = [\"requests==1.0.0\"]\n[tool.uv]\nno-index = true\n").unwrap();
+        let info = project.documents.open(&path).unwrap();
+        assert!(dependency_versions(&host, "main", info.id, None, RequestId(592)).await.unwrap().is_empty());
+        host.close_project("main");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn python_configured_private_index_blocks_memory_and_disk_public_cache() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let base = ide_core::canonicalize(temp.path()).unwrap();
+        let root = base.join("project");
+        let venv = root.join(".venv");
+        let python = venv.join("bin/python");
+        std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+        std::fs::write(venv.join("pyvenv.cfg"), "home = /synthetic\n").unwrap();
+        std::fs::write(
+            &python,
+            "#!/bin/sh\ncase \"$*\" in\n*'--version'*) echo 'pip 24.0';;\n*'config list'*) echo \"global.index-url='https://private.example.invalid/simple'\";;\n*) exit 1;;\nesac\n",
+        ).unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = root.join("requirements.txt");
+        std::fs::write(&path, "requests==1.0.0\n").unwrap();
+        for memory in [true, false] {
+            let host = Host::new(HostConfig { local_data_dir: base.join("local"), ..HostConfig::for_test(&base) });
+            let project = host.open_project("main", &root).unwrap();
+            project.trusted.store(true, std::sync::atomic::Ordering::Release);
+            let info = project.documents.open(&path).unwrap();
+            if memory {
+                host.dependency_versions.versions(&CachedPypi, "requests", &CancellationToken::new()).unwrap();
+            }
+            let key = CachedPypi.cache_key("requests").unwrap();
+            assert!(base.join("data/cache/dependency-versions").join(format!("{key}.json")).is_file());
+            assert!(super::super::sdk::effective_python(&host.config_dir, &project, Some(&path)).is_some());
+            let found = dependency_versions(&host, "main", info.id, None, RequestId(if memory { 583 } else { 584 }))
+                .await
+                .unwrap();
+            assert!(found.is_empty(), "private index must not use public versions (memory={memory})");
+            host.close_project("main");
+        }
+    }
+
+    #[test]
+    fn python_offline_manifest_blocks_public_route() {
+        assert!(python::names_index("--no-index\n--find-links ./wheelhouse\nrequests==1.0.0\n"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

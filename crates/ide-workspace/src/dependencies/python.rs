@@ -63,6 +63,9 @@ pub struct PythonManifest {
     /// Options every install from this file needs (`--index-url`, `-c <absolute path>`,
     /// `--require-hashes`), including those of files it includes with `-r`.
     pub options: Vec<String>,
+    /// An offline/alternate route in a requirements file or one of its includes, or an
+    /// include whose global options cannot be inspected locally.
+    pub blocks_public_index: bool,
 }
 
 /// The requirements of the manifest `path`, whose text is `text`; `read` loads files it includes.
@@ -388,13 +391,21 @@ fn poetry_python_marker(constraint: &str) -> Option<String> {
     Some(marker)
 }
 
-/// Whether the manifest itself names a package index other than PyPI: pip's options in a
-/// requirements file, uv, Poetry and PDM sources in `pyproject.toml`, or `[[source]]` and
-/// per-package `index` in a `Pipfile`.
+/// Whether the manifest opts out of public PyPI or names another package index: pip's
+/// options in a requirements file, uv, Poetry and PDM sources in `pyproject.toml`, or
+/// `[[source]]` and per-package `index` in a `Pipfile`.
 pub fn names_index(text: &str) -> bool {
     const OPTIONS: [&str; 3] = ["-i", "--index-url", "--extra-index-url"];
     const SOURCES: [&str; 3] = ["[[tool.uv.index]]", "[[tool.poetry.source]]", "[[tool.pdm.source]]"];
-    let named = text.lines().map(str::trim).any(|line| {
+    let named = logical_lines(text).into_iter().any(|(line, _)| {
+        let line = strip_comment(&line).trim();
+        // pip accepts multiple options on one logical line, including a local wheelhouse
+        // together with --no-index. Do not confuse a comment or a package name with an option.
+        if line.starts_with('-')
+            && shlex_split(line).is_some_and(|tokens| tokens.iter().any(|token| token == "--no-index"))
+        {
+            return true;
+        }
         let option = OPTIONS.iter().find_map(|option| line.strip_prefix(option)).is_some_and(|rest| {
             let url = rest.trim_start_matches(|c: char| c == '=' || c.is_whitespace());
             url.len() < rest.len() && !url.starts_with("https://pypi.org/simple")
@@ -402,6 +413,20 @@ pub fn names_index(text: &str) -> bool {
         option || SOURCES.contains(&line)
     });
     if named {
+        return true;
+    }
+    // uv can disable index lookups in pyproject.toml without a [[tool.uv.index]] table.
+    if text.contains("no-index")
+        && text.parse::<Document<String>>().ok().is_some_and(|doc| {
+            doc.get("tool")
+                .and_then(Item::as_table_like)
+                .and_then(|tool| tool.get("uv"))
+                .and_then(Item::as_table_like)
+                .and_then(|uv| uv.get("no-index"))
+                .and_then(Item::as_bool)
+                == Some(true)
+        })
+    {
         return true;
     }
     let pipfile = text.lines().map(str::trim).any(|line| {
@@ -785,16 +810,31 @@ fn requirements_txt(
             continue;
         }
         if content.starts_with('-') {
-            if let Some(value) = option_value(content, "-r", "--requirement") {
-                // An included file's options apply to the whole install; its requirements belong to it.
-                let file = dir.join(&value);
+            // Inspect the raw logical line before absolute_option rewrites a path and
+            // possibly removes later options. Included directives apply to the whole install.
+            out.blocks_public_index |= names_index(content);
+            let requirement = option_value(content, "-r", "--requirement");
+            let constraint = option_value(content, "-c", "--constraint");
+            if let Some(value) = requirement.as_ref().or(constraint.as_ref()) {
+                let file = dir.join(value);
                 if depth < 8
-                    && is_local(&value)
+                    && is_local(value)
                     && let Some(included) = read(&file)
                 {
                     let mut nested = PythonManifest::default();
                     requirements_txt(&included, file.parent().unwrap_or(dir), read, depth + 1, &mut nested);
-                    out.options.extend(nested.options);
+                    out.blocks_public_index |= nested.blocks_public_index;
+                    if requirement.is_some() {
+                        out.options.extend(nested.options);
+                    }
+                } else {
+                    // An unreadable, remote or excessive-depth include may contain global
+                    // routing options. Do not resolve names against public metadata blindly.
+                    out.blocks_public_index = true;
+                }
+                if constraint.is_some() {
+                    // Keep the existing constraint install option, not its individual contents.
+                    out.options.push(absolute_option(content, dir));
                 }
             } else if option_value(content, "-e", "--editable").is_none() {
                 out.options.push(absolute_option(content, dir));
@@ -1608,12 +1648,25 @@ python_version = "3.11"
             "requests\n--index-url https://pypi.acme.dev/simple\n",
             "--extra-index-url=https://pypi.acme.dev/simple\n",
             "-i https://pypi.acme.dev/simple\n",
+            "--no-index\n",
+            "--find-links ./wheelhouse --no-index # offline\n",
+            "--no-index # no public traffic\n",
+            "--find-links ./wheelhouse \\\n--no-index\n",
             "[project]\n[[tool.uv.index]]\nurl = \"https://pypi.acme.dev\"\n",
             "[[tool.poetry.source]]\n",
+            "[tool.uv]\nno-index = true\n",
         ] {
             assert!(names_index(text), "{text}");
         }
-        for text in ["requests>=2\n", "--index-url https://pypi.org/simple\n", "-r base.txt\n", "-invalid\n"] {
+        for text in [
+            "requests>=2\n",
+            "--index-url https://pypi.org/simple\n",
+            "-r base.txt\n",
+            "-invalid\n",
+            "# --no-index\nrequests>=2\n",
+            "--no-indexed-option\n",
+            "[tool.uv]\nno-index = false\n",
+        ] {
             assert!(!names_index(text), "{text}");
         }
     }
