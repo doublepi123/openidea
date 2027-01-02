@@ -17,6 +17,20 @@
   font-variant-ligatures: normal;
 }
 
+/* Override token styles, including inline plugin marks, only in editor text. Inlays under a line
+   (review comments) are not the file's text, but an editor in one is. */
+:root[data-disable-editor-italics] :is(.cm-content, .cm-openidea-previewLine),
+:root[data-disable-editor-italics] :is(.cm-content, .cm-openidea-previewLine) *:not(.cm-lineInlay *),
+:root[data-disable-editor-italics] .cm-lineInlay .cm-content * {
+  font-style: normal !important;
+}
+
+/* Plugin labels and diagnostic points draw their own text. */
+:root[data-disable-editor-italics] .cm-content *:not(.cm-lineInlay *)::before,
+:root[data-disable-editor-italics] .cm-content *:not(.cm-lineInlay *)::after {
+  font-style: normal !important;
+}
+
 *,
 *::before,
 *::after {

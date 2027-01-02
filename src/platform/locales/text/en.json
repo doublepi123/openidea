@@ -2587,6 +2587,8 @@
   "Disable After Date (optional)": "Disable After Date (optional)",
   "Disable automatic tag fetching": "Disable automatic tag fetching",
   "Disable Breakpoint": "Disable Breakpoint",
+  "Disable editor italics": "Disable editor italics",
+  "// Comment": "// Comment",
   "Disable exception breakpoint on {name}": "Disable exception breakpoint on {name}",
   "Disable plugin": "Disable plugin",
   "Disabled": "Disabled",

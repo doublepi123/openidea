@@ -4396,6 +4396,8 @@
   "Directory for test classes when not managed by Maven or Gradle.": "Каталог для классов тестов, если сборкой не управляет Maven или Gradle.",
   "Disable After Date (optional)": "Отключить после даты (необязательно)",
   "Disable Breakpoint": "Отключить точку останова",
+  "Disable editor italics": "Отключить курсив в редакторе",
+  "// Comment": "// Комментарий",
   "Disabled unused MCP server": "Неиспользуемый MCP-сервер отключён",
   "Disassembly": "Дизассемблирование",
   "Discard": "Отбросить",

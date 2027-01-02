@@ -2072,6 +2072,7 @@ pub struct EditorSettings {
     /// Colours the rainbow bracket depth cycles through (2–5).
     pub rainbow_bracket_colors: u32,
     pub ligatures: bool,
+    pub disable_italics: bool,
     /// Editor › Font and Tools › Terminal › Font: the font pickers list only monospaced fonts.
     pub only_monospaced_fonts: bool,
     /// Fallback font for glyphs the main font lacks; empty = none.
@@ -2139,6 +2140,7 @@ impl Default for EditorSettings {
             rainbow_bracket_kinds: RainbowBracketKinds::default(),
             rainbow_bracket_colors: 3,
             ligatures: false,
+            disable_italics: false,
             only_monospaced_fonts: true,
             fallback_font: String::new(),
             font_weight: 400,

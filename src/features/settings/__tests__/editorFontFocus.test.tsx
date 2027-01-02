@@ -76,6 +76,25 @@ describe("Editor › Font focus target", () => {
     }
   });
 
+  it("previews disabling italics before applying the global setting", async () => {
+    render(<SettingsDialog />);
+    await act(async () => {
+      await executeAction("file.settings", "editor.font");
+    });
+    const dialog = within(screen.getByRole("dialog", { name: "Settings" }));
+    const option = dialog.getByRole("checkbox", { name: "Disable editor italics" });
+    const sample = dialog.getByText("// Comment");
+    expect(option).not.toBeChecked();
+    expect(sample).toHaveStyle({ fontStyle: "italic" });
+    fireEvent.click(option);
+    expect(sample).toHaveStyle({ fontStyle: "normal" });
+    expect(settingsSet).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Apply" })));
+    expect(settingsSet).toHaveBeenCalledWith("global", "editor.disableItalics", "true");
+    fireEvent.click(option);
+    expect(sample).toHaveStyle({ fontStyle: "italic" });
+  });
+
   it("stages whole-pixel character width and previews its letter spacing", async () => {
     render(
       <>

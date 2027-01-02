@@ -4178,6 +4178,8 @@
   "Disable Sticky Lines for Language": "为当前语言禁用粘滞行",
   "Disable automatic tag fetching": "禁止自动获取标签",
   "Disable Breakpoint": "禁用断点",
+  "Disable editor italics": "禁用编辑器斜体",
+  "// Comment": "// 注释",
   "Disable exception breakpoint on {name}": "禁用 {name} 上的异常断点",
   "Disable inspection": "禁用检查",
   "Disable plugin": "禁用插件",

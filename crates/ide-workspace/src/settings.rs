@@ -1769,6 +1769,23 @@ mod tests {
     }
 
     #[test]
+    fn disable_editor_italics_defaults_off_and_survives_restart() {
+        let config = tempfile::tempdir().unwrap();
+        std::fs::write(config.path().join("settings.toml"), "[editor]\nligatures = true\n").unwrap();
+        let store = SettingsStore::load(config.path(), None);
+        let old = json!(store.effective().editor);
+        assert_eq!(old["ligatures"], true);
+        assert_eq!(old["disableItalics"], false);
+
+        for disabled in [true, false] {
+            store.set(SettingsScope::Global, "editor.disableItalics", json!(disabled)).unwrap();
+            let editor = json!(SettingsStore::load(config.path(), None).effective().editor);
+            assert_eq!(editor["disableItalics"], disabled);
+            assert_eq!(editor["ligatures"], true);
+        }
+    }
+
+    #[test]
     fn custom_color_schemes_are_user_settings_and_survive_reload() {
         let tmp = tempfile::tempdir().unwrap();
         let cfg = tmp.path().join("cfg");
