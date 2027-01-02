@@ -21,6 +21,19 @@ allow = [
 
 [bans]
 multiple-versions = "warn"
+# No telemetry, analytics or crash reporting. A dependency that reports
+# usage or errors to a third party needs a maintainer decision.
+deny = [
+    { name = "sentry", reason = "crash reporting (no telemetry)" },
+    { name = "sentry-core", reason = "crash reporting (no telemetry)" },
+    { name = "sentry-tracing", reason = "crash reporting (no telemetry)" },
+    { name = "posthog-rs", reason = "product analytics (no telemetry)" },
+    { name = "segment", reason = "product analytics (no telemetry)" },
+    { name = "aptabase", reason = "product analytics (no telemetry)" },
+    { name = "tauri-plugin-aptabase", reason = "product analytics (no telemetry)" },
+    { name = "tauri-plugin-sentry", reason = "crash reporting (no telemetry)" },
+    { name = "tauri-plugin-posthog", reason = "product analytics (no telemetry)" },
+]
 
 [sources]
 unknown-registry = "deny"

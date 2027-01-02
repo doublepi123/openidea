@@ -33,6 +33,7 @@ import {
 import { EditorView, GutterMarker, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import type { LanguageDescription } from "@codemirror/language";
 import type { Diagnostic, HunkKind } from "@/bindings";
+import type { Action } from "@/platform/actions";
 import type { CodeAction, LineEnding } from "@/platform/ipc";
 import { create } from "zustand";
 import { setContext } from "@/platform/context";
@@ -397,6 +398,9 @@ export function focusedDiffPane(editable: boolean): EditorView | null {
   if (el !== view?.contentDOM && el !== view?.scrollDOM) return null;
   return view && !(editable && view.state.readOnly) ? view : null;
 }
+
+/** Whether `action` also acts on a diff's focused pane, not only on an editor tab. */
+export const appliesInDiff = (action: Action) => !!action.when?.includes("diffEditorFocus");
 
 /**
  * For a preview of a file outside the editor tabs (TODO, Find in Files): while it has focus it

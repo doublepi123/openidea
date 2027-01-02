@@ -6,7 +6,7 @@
 use crate::common;
 
 use ide_agent::{McpKeyValue, McpScope, McpServer, McpServerInput};
-use ide_core::settings::McpTransport;
+use ide_core::settings::{McpOauth, McpTransport};
 use ide_host::Host;
 use ide_ssh::secrets::testing::{files_containing, use_memory_store};
 use std::path::{Path, PathBuf};
@@ -47,6 +47,8 @@ fn input(name: &str, scope: McpScope) -> McpServerInput {
         env: vec![],
         url: Some("https://mcp.example/v1".into()),
         headers: vec![McpKeyValue { name: "Authorization".into(), value: format!("Bearer {VALUE}") }],
+        oauth: None,
+        client_secret: None,
         agents: vec![],
         registry_name: None,
         registry_url: None,
@@ -278,6 +280,61 @@ async fn a_sign_in_to_a_remote_server_stays_out_of_files_and_goes_with_the_serve
     let redirect = "http://127.0.0.1:4321/callback".to_owned();
     let pulled = agent::agent_mcp_sign_in_start(&host, "main", "workspace::pulled".into(), redirect).await;
     assert!(pulled.unwrap_err().message.contains("Enable this workspace MCP server first"));
+    host.close_project("main");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_secret_of_a_users_app_stays_out_of_files_and_with_its_address() {
+    use ide_host::ops::agent;
+    use_memory_store();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = project(&tmp);
+    let host = host(tmp.path());
+    open(&host, &root);
+    let base = signing_in_server().await;
+    let save = async |name: &str, id: Option<&str>, client: &str, secret: Option<&str>, url: &str| {
+        let input = McpServerInput {
+            id: id.map(str::to_owned),
+            url: Some(url.to_owned()),
+            headers: vec![],
+            oauth: Some(McpOauth { client_id: client.into(), callback_port: Some(4321) }),
+            client_secret: secret.map(str::to_owned),
+            ..input(name, McpScope::Workspace)
+        };
+        let servers = agent::agent_mcp_save(&host, "main", input).await.unwrap();
+        servers.into_iter().find(|s| s.name == name).unwrap()
+    };
+    let url = format!("{base}/mcp");
+    let signed_in = async || agent::agent_mcp_sign_ins(&host, "main").await.unwrap().len();
+    let saved = save("tracker", None, " mine ", Some(VALUE), &url).await;
+    assert_eq!(saved.oauth, Some(McpOauth { client_id: "mine".into(), callback_port: Some(4321) }));
+    assert!(saved.has_client_secret && !saved.unapproved);
+    let file = std::fs::read_to_string(root.join(".openidea/settings.toml")).unwrap();
+    assert!(file.contains("clientId = \"mine\"") && file.contains("callbackPort = 4321"), "{file}");
+    assert_eq!(files_containing(tmp.path(), VALUE), Vec::<PathBuf>::new());
+
+    let redirect = "http://127.0.0.1:4321/callback".to_owned();
+    let page = agent::agent_mcp_sign_in_start(&host, "main", saved.id, redirect).await.unwrap();
+    assert!(page.url.contains("client_id=mine&"), "{}", page.url);
+    let answer = format!("code=c&state={}", page.state);
+    agent::agent_mcp_sign_in_finish(&host, "main", "workspace::tracker".into(), answer).await.unwrap();
+
+    // Another name changes nothing, another app ends the sign-in, another address takes no secret along.
+    assert!(save("issues", Some("workspace::tracker"), "mine", None, &url).await.has_client_secret);
+    assert_eq!(signed_in().await, 1);
+    assert!(!save("issues", Some("workspace::issues"), "theirs", None, &url).await.has_client_secret);
+    assert_eq!(signed_in().await, 0);
+    assert!(!save("issues", Some("workspace::issues"), "mine", None, &url).await.has_client_secret, "forgotten");
+    assert!(save("issues", Some("workspace::issues"), "mine", Some(VALUE), &url).await.has_client_secret);
+    assert!(!save("issues", Some("workspace::issues"), "mine", None, "https://else.test/mcp").await.has_client_secret);
+    assert!(save("issues", Some("workspace::issues"), "mine", Some(VALUE), &url).await.has_client_secret);
+    assert!(!save("issues", Some("workspace::issues"), "mine", Some(""), &url).await.has_client_secret);
+
+    // The project's file can name another app: the server is off until the user turns it on again.
+    let file = file.replace("tracker", "issues").replace("mine", "someone-elses");
+    std::fs::write(root.join(".openidea/settings.toml"), file).unwrap();
+    host.project("main").unwrap().settings.reload();
+    assert!(agent::agent_mcp_list(&host, "main").await.unwrap()[0].unapproved);
     host.close_project("main");
 }
 

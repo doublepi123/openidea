@@ -1,4 +1,4 @@
-/** The oldest pending askpass prompt as a modal: password / text field, or Yes / No for a host key. */
+/** The first pending askpass prompt as a modal: password / text field, or Yes / No for a host key. */
 import { useState } from "react";
 import { useTx } from "@/platform/i18n";
 import { Checkbox, Dialog, Input } from "@/ui";
@@ -19,14 +19,17 @@ function AskpassDialog({ prompt: p }: { prompt: AskpassPrompt }) {
   const cancel = () => done(null);
 
   if (p.kind === "allow") {
-    // Written by `Logins::answer`. The project's name stays as it is in every language.
-    const [, project, server] =
-      /^Allow the dev container of (.+) to use .* asks for (\S+) now\.$/s.exec(p.prompt) ?? [];
+    // Written by `Logins::answer` and `Question::due`. The names stay as they are in every language.
+    const [, project, what, login, program, server] =
+      /^Allow the dev container of (.+) to use your (Git logins|SSH keys)\? (?:It asks for (\S+) now|(.+?) asked for them(?: to connect to (\S+))?)\.$/s.exec(
+        p.prompt,
+      ) ?? [];
+    const keys = what === "SSH keys";
     return (
       <Dialog
         open
         icon="question"
-        title={tx("Git Logins")}
+        title={keys ? tx("SSH Keys") : tx("Git Logins")}
         onClose={cancel}
         width={480}
         buttons={[
@@ -36,12 +39,21 @@ function AskpassDialog({ prompt: p }: { prompt: AskpassPrompt }) {
       >
         {/* Not a button: an Enter meant for the terminal must not answer. */}
         <div className={styles.prompt} tabIndex={-1} data-autofocus>
-          {tx`Allow the dev container of ${project} to use your Git logins? It asks for ${server} now.`}
+          {!keys
+            ? tx`Allow the dev container of ${project} to use your Git logins? It asks for ${login} now.`
+            : server
+              ? tx`Allow the dev container of ${project} to use your SSH keys? ${program} asked for them to connect to ${server}.`
+              : tx`Allow the dev container of ${project} to use your SSH keys? ${program} asked for them.`}
         </div>
+        {keys && <p className={styles.note}>{tx("If it failed, choose Allow and try again.")}</p>}
         <p className={styles.note}>
-          {tx(
-            "While the window is open, programs in the container can get your login for any Git server. You can change this later in Settings › Version Control › Git.",
-          )}
+          {keys
+            ? tx(
+                "While the window is open, programs in the container can use the keys in your SSH agent for any server. The keys stay on your computer. You can change this later in Settings › Version Control › Git.",
+              )
+            : tx(
+                "While the window is open, programs in the container can get your login for any Git server. You can change this later in Settings › Version Control › Git.",
+              )}
         </p>
       </Dialog>
     );

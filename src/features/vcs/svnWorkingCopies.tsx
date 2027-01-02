@@ -13,6 +13,7 @@ import { useProject } from "@/platform/project";
 import { Dialog, IconButton, Radio, Spinner, T } from "@/ui";
 import { notifications } from "@/workbench/contributions";
 import { upsertTaskSoon } from "@/workbench/tasks";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import { confirmDialog, openDialog } from "./dialogs";
 import { selectGitTab, setLogFilters } from "./logStore";
 import { errorMessage, logConsole, runOp, saveAll } from "./ops";
@@ -113,9 +114,9 @@ export function SvnWorkingCopiesPanel() {
 
   return (
     <div className={styles.withSideToolbar}>
-      <div className={styles.sideToolbar} role="toolbar" aria-orientation="vertical" aria-label={tx("Working Copies")}>
+      <ToolWindowRail className={styles.sideToolbar} aria-label="Working Copies">
         <IconButton icon="refresh" title="Refresh" size="small" disabled={loading} onClick={reload} />
-      </div>
+      </ToolWindowRail>
       <div className={styles.copies}>
         {error && <div className={commonStyles.error}>{error}</div>}
         {loading && !infos.length ? (

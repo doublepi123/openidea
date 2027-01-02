@@ -219,6 +219,22 @@ describe("Solution pane", () => {
     expect(solutionLabels()).not.toContain("Unity");
   });
 
+  it.each([
+    ["5.9", "5.9.1", false, "Unreal 5.9"],
+    ["{B08248DC}", "5.9", false, "Unreal 5.9"],
+    ["{B08248DC}", "5.9", true, "Unreal 5.9 (source build)"],
+    ["{B08248DC}", null, true, "Unreal {B08248DC}"],
+  ])("labels engine %s of version %s (source build: %s) as %s", (id, version, sourceBuild, label) => {
+    initProjectTree("/p", "shop", null, null, { engine: { id, root: "D:/UE", version, sourceBuild } });
+    expect(useProjectTree.getState().mode).toBe("unreal");
+    expect(currentModel().roots[0]).toMatchObject({ detail: label, detailHint: "D:/UE" });
+  });
+
+  it("says when the engine of an Unreal project was not found", () => {
+    initProjectTree("/p", "shop", null, null, { engine: null });
+    expect(currentModel().roots[0]).toMatchObject({ detail: "Unreal · engine not found", detailHint: undefined });
+  });
+
   it("enables Show All Files only in the Solution pane", () => {
     disposers.push(registerProjectActions());
     const action = getAction("project.option.showAllFiles")!;

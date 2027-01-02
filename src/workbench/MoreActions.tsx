@@ -1,16 +1,21 @@
 /** The button of a narrow toolbar whose menu holds the actions that do not fit. */
-import { useRef, useState } from "react";
+import { useRef, useState, type HTMLAttributes } from "react";
 import { tx } from "@/platform/i18n";
-import { IconButton, Menu, type MenuItem } from "@/ui";
+import { IconButton, Menu, type MenuItem, type MenuProps } from "@/ui";
 
-export function MoreActions({ items, className }: { items: MenuItem[]; className?: string }) {
+interface MoreActionsProps extends HTMLAttributes<HTMLButtonElement> {
+  items: MenuItem[];
+  placement?: MenuProps["placement"];
+}
+
+export function MoreActions({ items, placement = "bottom-end", ...button }: MoreActionsProps) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   return (
     <>
       <IconButton
+        {...button}
         ref={anchor}
-        className={className}
         icon="more"
         title="More Actions"
         size="small"
@@ -22,7 +27,7 @@ export function MoreActions({ items, className }: { items: MenuItem[]; className
         anchor={anchor}
         open={open}
         onClose={() => setOpen(false)}
-        placement="bottom-end"
+        placement={placement}
         aria-label={tx("More Actions")}
         items={items}
       />

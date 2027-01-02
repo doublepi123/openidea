@@ -77,6 +77,28 @@ describe("Markdown <-> TipTap JSON codec", () => {
     expect(markdownToTipTapDoc(tipTapDocToMarkdown(doc, false))).toEqual(doc);
   });
 
+  it.each([
+    "See https://example.com/a_b?c=1&d=*a*b, then go on.",
+    "Ask team_a@example.com or look at www.example.com.",
+    "**https://example.com/a_b**, *www.example.com* (https://example.com/b)",
+    "## Notes on https://example.com/a_b",
+    "| A |\n| --- |\n| https://example.com/a_b |\n| `a\\|b` https://example.com/a\\|b |",
+    "- https://example.com/a_b\n- [docs](https://example.com)",
+    "https://example.com/a_b<br>next https://example.com/c_d",
+    // These need the link syntax.
+    "[https://example.com](https://example.com)s and [www.example.com](http://www.example.com)/",
+    "flag[https://example.com](https://example.com)",
+    "Me <[me@example.com](mailto:me@example.com)>",
+    "[https://example.com](https://example.org)",
+    '[https://example.com](https://example.com "Title")',
+    "[https://example.com/a.](https://example.com/a.)",
+    "[`https://example.com`](https://example.com)",
+  ])("keeps a URL as it is written: %s", (md) => {
+    const doc = markdownToTipTapDoc(md);
+    expect(tipTapDocToMarkdown(doc, false)).toBe(md);
+    expect(markdownToTipTapDoc(tipTapDocToMarkdown(doc, false))).toEqual(doc);
+  });
+
   it("puts spaces at the edge of bold, italic, or struck text outside the delimiters", () => {
     const bold = { type: "bold" };
     const italic = { type: "italic" };
@@ -387,7 +409,7 @@ describe("Markdown <-> TipTap JSON codec", () => {
     ["The <br>\n<b>\n**tag**", "The ", "  \n\n\\<b>\n**tag**"],
     ["One\ntwo <!-- c --> **d**", "two ", "One\n\\<!-- c --> **d**"],
     ["One\ntwo <b>\n**d**", "two ", "One\n<b>\n**d**"],
-    ["The <!-- *c* a_b --> x", "The ", "\\<!-- \\*c\\* a\\_b --> x"],
+    ["The <!-- *c* a_b --> x", "The ", "\\<!-- \\*c\\* a_b --> x"],
   ])("does not start an HTML block when the text before a tag goes: %j", (md, deleted, expected) => {
     const doc = markdownToTipTapDoc(md);
     const [text] = doc.content![0]!.content!;
@@ -454,8 +476,8 @@ describe("Markdown <-> TipTap JSON codec", () => {
         },
         false,
       );
-    expect(written('<a id="top">my_name</a>')).toBe('<a id="top">my\\_name</a>');
-    expect(written("<b class=>x_y</b>")).toBe("<b class=>x\\_y</b>");
+    expect(written('<a id="top">my_name</a>')).toBe('<a id="top">my_name</a>');
+    expect(written("<b class=>x_y</b>")).toBe("<b class=>x_y</b>");
   });
 
   it("still escapes a tag typed at the start of a line, and breaks a line with spaces", () => {
@@ -486,6 +508,22 @@ describe("Markdown <-> TipTap JSON codec", () => {
     expect(tipTapDocToMarkdown(doc, false)).toBe(expected);
     expect(tipTapDocToMarkdown(markdownToTipTapDoc(expected), false)).toBe(expected);
     expect(markdownToTipTapDoc(expected)).toEqual(doc);
+  });
+
+  it.each([
+    "Set max_retry_count in src/my_file.ts to 2 * 3 * 4",
+    "**snake_case** and [my_page](my_page.md), größe_ä_1, a__b",
+    "- user_id\n- a * b",
+    "| user_id |\n| --- |\n| a * b |",
+    // These would be emphasis, a list, or a link.
+    "\\_a\\_ b\\_ \\_c (d)\\_e\\_",
+    "a\\*b\\* c \\*d\\*",
+    "\\* a * b",
+    "foo\\_bar@example",
+  ])("escapes underscores and asterisks only where they have a meaning: %s", (md) => {
+    const doc = markdownToTipTapDoc(md);
+    expect(tipTapDocToMarkdown(doc, false)).toBe(md);
+    expect(markdownToTipTapDoc(tipTapDocToMarkdown(doc, false))).toEqual(doc);
   });
 
   it("still escapes brackets that would make a link or a definition", () => {

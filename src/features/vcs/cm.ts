@@ -43,6 +43,7 @@ import { backendHighlights } from "@/editor/core/cm/backendHighlights";
 import { editorBaseKeymap, embeddedEditorKeys } from "@/editor/core/cm/baseKeymap";
 import { clipboardDocumentPath } from "@/editor/core/cm/clipboard";
 import { imeSyllableSpaces } from "@/editor/core/cm/imeCommit";
+import { multiCaretMouse } from "@/editor/core/cm/multiCaret";
 import { openideaHighlightStyle } from "@/editor/core/cm/highlight";
 import { inlineBackground } from "@/editor/core/cm/inlineBg";
 import { languageAndModeFor, languagesForPath, loadSupport } from "@/editor/core/cm/languages";
@@ -725,8 +726,9 @@ export function viewerBase(opts: {
     // Input-method commits typed into an editable pane, as in the editor.
     opts.readOnly ? [] : imeSyllableSpaces,
     opts.readOnly ? [] : editableViewerExtensions(opts.path),
-    // Add Selection for Next Occurrence, Clone Caret: several carets, as in the editor.
+    // Add Selection for Next Occurrence, Clone Caret, mouse gestures: several carets, as in the editor.
     EditorState.allowMultipleSelections.of(true),
+    multiCaretMouse,
     occurrenceSearch,
     richTextCopyExtension(editorPrefs().general.richTextCopy),
     // Non-editable revision panes still need keyboard selection and copy.

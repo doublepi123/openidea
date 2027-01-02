@@ -85,14 +85,14 @@
   flex: none;
   flex-direction: inherit;
   align-items: center;
-  gap: var(--space-0-5);
+  gap: var(--toolbar-button-gap, var(--space-0-5));
   max-width: 100%;
 }
 .toolbarGroup + .toolbarGroup::before {
   content: "";
-  width: 16px;
+  width: var(--toolbar-separator-size, 16px);
   height: 1px;
-  margin: 3px 0;
+  margin: var(--toolbar-separator-margin, 3px) 0;
   background: var(--border-strong);
 }
 .topToolbarSession .toolbar {
@@ -491,6 +491,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Only the first part is shortened when the name is too long. */
+.widgetSplitName {
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+}
+.widgetSplitName > :last-child {
+  flex: none;
 }
 /* The chosen run device is no longer connected. */
 .widgetName[data-disconnected] {

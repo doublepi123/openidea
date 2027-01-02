@@ -24,6 +24,7 @@ import {
   T,
 } from "@/ui";
 import { notifications, useOccurrenceNavigator } from "@/workbench/contributions";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import { openLocation } from "../common/open";
 import { FindTreeBuilder, allExpandableKeys, nodeGroups, type Node } from "./findTree";
 import { CodePreview, MatchText } from "./parts";
@@ -549,7 +550,7 @@ function FindActions({
     };
   });
   return (
-    <div className={styles.toolbar} role="toolbar" aria-orientation="vertical" aria-label={tx("Find actions")}>
+    <ToolWindowRail className={styles.toolbar} aria-label="Find actions">
       <IconButton icon="arrow-up" action="navigate.prevOccurrence" size="small" />
       <IconButton icon="arrow-down" action="navigate.nextOccurrence" size="small" />
       {searching ? (
@@ -586,6 +587,6 @@ function FindActions({
         disabled={!canExport || searching}
       />
       <IconButton icon="close" title="Close Tab" size="small" onClick={() => closeFindTab(tab.id)} />
-    </div>
+    </ToolWindowRail>
   );
 }

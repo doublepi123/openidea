@@ -2070,6 +2070,15 @@ where
             persist_mcp_map(host, project.as_ref(), McpScope::User, &user)?;
         }
         let mut signed_out = host.mcp_sign_ins.retain(McpScope::User, None, user.keys());
+        for (scope, before, now) in
+            [(McpScope::User, &prev_user, &user), (McpScope::Workspace, &prev_workspace, &workspace)]
+        {
+            let other_app = now.iter().filter(|(name, server)| {
+                before.get(*name).is_some_and(|previous| client_id(previous) != client_id(server))
+            });
+            let keys = other_app.map(|(name, _)| crate::mcp_oauth::key(scope, project_root, name));
+            signed_out.extend(keys.filter_map(|key| host.mcp_sign_ins.sign_out(&key)));
+        }
         if let Some(root) = project_root {
             signed_out.extend(host.mcp_sign_ins.retain(McpScope::Workspace, Some(root), workspace.keys()));
         }
@@ -2094,6 +2103,12 @@ fn listed(
         None => workspace,
     };
     let mut out = ide_agent::mcp::servers_from_settings(user, &workspace);
+    for srv in &mut out {
+        if let (Some(url), Some(oauth)) = (&srv.url, &srv.oauth) {
+            let key = crate::mcp_oauth::key(srv.scope, project.map(|p| p.root.as_path()), &srv.name);
+            srv.has_client_secret = host.mcp_sign_ins.client_secret(&key, url.trim(), &oauth.client_id).is_some();
+        }
+    }
     if let Some(p) = project {
         for srv in &mut out {
             if srv.scope == McpScope::Workspace
@@ -2155,6 +2170,11 @@ pub async fn agent_mcp_list(host: &Arc<Host>, window: &str) -> IdeResult<Vec<Mcp
     .await
 }
 
+/// The app the user registered for signing in to `server`.
+fn client_id(server: &ide_core::settings::AgentMcpServer) -> Option<String> {
+    server.oauth.as_ref().map(|oauth| oauth.client_id.trim().to_owned()).filter(|id| !id.is_empty())
+}
+
 /// Creates or updates a User or Workspace MCP server and returns the updated list.
 #[command(trust = always)]
 pub async fn agent_mcp_save(host: &Arc<Host>, window: &str, input: McpServerInput) -> IdeResult<Vec<McpServer>> {
@@ -2163,17 +2183,39 @@ pub async fn agent_mcp_save(host: &Arc<Host>, window: &str, input: McpServerInpu
         // A Workspace server saved here is one the user turned on.
         let approve: Vec<String> =
             (input.scope == McpScope::Workspace).then(|| input.name.trim().to_owned()).into_iter().collect();
-        update_mcp_maps(&host, &window, &approve, |user, workspace, project_root| {
-            let renamed = input.id.as_deref().and_then(ide_agent::mcp::parse_server_id).map(|(scope, name)| {
-                let key = |scope, name| crate::mcp_oauth::key(scope, project_root, name);
-                (key(scope, name), key(input.scope, input.name.trim()))
+        let mut kept = Kept::Store;
+        let servers = update_mcp_maps(&host, &window, &approve, |user, workspace, project_root| {
+            let key = |scope, name| crate::mcp_oauth::key(scope, project_root, name);
+            let (scope, name, secret) = (input.scope, input.name.trim().to_owned(), input.client_secret.clone());
+            let previous = input.id.clone();
+            let previous = previous.as_deref().and_then(ide_agent::mcp::parse_server_id).map(|(scope, name)| {
+                let map = if scope == McpScope::User { &*user } else { &*workspace };
+                (key(scope, name), map.get(name).map(client_id))
             });
             ide_agent::mcp::apply_save(user, workspace, project_root.is_some(), input)?;
-            if let Some((from, to)) = renamed {
+            let map = if scope == McpScope::User { user } else { workspace };
+            let Some(server) = map.get(&name) else { return Ok(Vec::new()) };
+            let to = key(scope, &name);
+            // The tokens are those of the app they were given to.
+            if let Some((from, client)) = previous
+                && client == Some(client_id(server))
+            {
                 host.mcp_sign_ins.renamed(&from, &to).map_err(|e| e.message)?;
             }
+            let url = server.url.as_deref().unwrap_or_default();
+            match (client_id(server), secret.as_deref().map(str::trim)) {
+                (Some(client), Some(secret)) if !secret.is_empty() => {
+                    kept = host.mcp_sign_ins.set_client_secret(&to, url, &client, secret).map_err(|e| e.message)?;
+                }
+                (Some(client), None) if host.mcp_sign_ins.client_secret(&to, url, &client).is_some() => {}
+                _ => host.mcp_sign_ins.forget_client_secret(&to),
+            }
             Ok(Vec::new())
-        })
+        })?;
+        if kept == Kept::LocalFile {
+            host.agent_secrets.notify_kept_locally(&host.window_sink(&window));
+        }
+        Ok(servers)
     })
     .await
 }
@@ -2420,7 +2462,8 @@ async fn mcp_sign_in_target(host: &Arc<Host>, window: &str, id: String) -> IdeRe
             return Err(IdeError::invalid("The server's Authorization header is used instead of a sign-in"));
         }
         let key = crate::mcp_oauth::key(scope, project.as_ref().map(|p| p.root.as_path()), &name);
-        Ok(crate::mcp_oauth::Target { key, url, sse: server.transport == McpTransport::Sse, headers: server.headers })
+        let (client_id, sse) = (client_id(&server), server.transport == McpTransport::Sse);
+        Ok(crate::mcp_oauth::Target { key, url, sse, headers: server.headers, client_id })
     })
     .await
 }

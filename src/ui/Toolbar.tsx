@@ -7,6 +7,8 @@ export interface ToolbarProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 const ITEMS = "button, input, select, textarea, a[href], [tabindex]";
+/** Marks a control the toolbar has no room for (`ToolWindowRail`): it is hidden and no stop. */
+export const OVERFLOW = "data-overflow";
 /** Controls whose tabindex a toolbar wrote, as opposed to an owner's own `-1` (kept across remounts). */
 const managed = new WeakSet<Element>();
 
@@ -32,7 +34,7 @@ export const Toolbar = forwardRef<HTMLDivElement, ToolbarProps>(function Toolbar
     let current: Element | null = null;
     const candidates = () =>
       [...el.querySelectorAll<HTMLElement>(ITEMS)].filter(
-        (item) => managed.has(item) || item.getAttribute("tabindex") !== "-1",
+        (item) => !item.hasAttribute(OVERFLOW) && (managed.has(item) || item.getAttribute("tabindex") !== "-1"),
       );
     const items = () => candidates().filter((item) => !(item as HTMLButtonElement).disabled);
     const sync = () => {
@@ -70,7 +72,12 @@ export const Toolbar = forwardRef<HTMLDivElement, ToolbarProps>(function Toolbar
     };
     sync();
     const observer = new MutationObserver(sync);
-    observer.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
+    observer.observe(el, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["disabled", OVERFLOW],
+    });
     el.addEventListener("focusin", onFocusIn);
     el.addEventListener("keydown", onKeyDown);
     return () => {

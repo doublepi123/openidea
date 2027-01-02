@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      /* Different advances make a stale caret visible even on a short line. */
+      @font-face {
+        font-family: TestCode;
+        src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2");
+        font-weight: 100 800;
+      }
+      @font-face {
+        font-family: TestCode;
+        src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2");
+        font-style: italic;
+        font-weight: 100 900;
+      }
+    </style>
+  </head>
+  <body>
+    <em>Outside the editor</em>
+    <div id="python"></div>
+    <div id="markdown"></div>
+    <script type="module" src="./editorItalics.fixture.ts"></script>
+  </body>
+</html>

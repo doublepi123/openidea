@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { activateDiffEditing } from "./editor/core/diffEditing";
 import { activateDiffLsp } from "./editor/lsp";
 import { installLocaleSync } from "./features/app/locale";
 import { installMenuBridge } from "./features/app/menuBridge";
@@ -19,6 +20,7 @@ export function bootDeploymentWindow(parent: string): ComponentType {
     ["vim", vim],
     // Without it, menu items chosen here did nothing: they run in this window, as in the diff window.
     ["menu", installMenuBridge],
+    ["editing", activateDiffEditing],
     ["lsp", activateDiffLsp],
     ["diff", activateDiffViewer],
     ["deployment", () => activateDeploymentWindow(parent)],

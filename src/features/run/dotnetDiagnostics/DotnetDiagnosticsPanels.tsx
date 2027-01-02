@@ -4,7 +4,8 @@ import { writeClipboardText } from "@/platform/clipboard";
 import { canRevealInFileManager, revealInFileManager, revealInFileManagerLabel } from "@/platform/fileManager";
 import { tx, useTx } from "@/platform/i18n";
 import type { DotnetCounters } from "@/platform/ipc";
-import { IconButton, List, SearchField, Spinner, T, Toolbar } from "@/ui";
+import { IconButton, List, SearchField, Spinner, T } from "@/ui";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import { useRowHeight } from "@/ui/density";
 import { updateRunTab } from "../stackTrace";
 import runStyles from "../Run.module.css";
@@ -67,7 +68,7 @@ export function CountersPanel({ tab }: { tab: DotnetCountersTab }) {
   const live = tab.status === "connecting" || tab.status === "running";
   return (
     <div className={styles.root}>
-      <Toolbar className={runStyles.toolbar} orientation="vertical" aria-label={tx("Counters actions")}>
+      <ToolWindowRail className={runStyles.toolbar} aria-label={tx("Counters actions")}>
         <div className={runStyles.toolbarGroup}>
           {live ? (
             <IconButton icon="stop" title="Stop Watching" onClick={() => stopCounters(tab.id)} />
@@ -80,7 +81,7 @@ export function CountersPanel({ tab }: { tab: DotnetCountersTab }) {
             />
           )}
         </div>
-      </Toolbar>
+      </ToolWindowRail>
       <div className={styles.main}>
         <div className={styles.header} role="status">
           {tab.status === "connecting" && <Spinner size={12} />}
@@ -116,7 +117,7 @@ export function GcHeapPanel({ tab }: { tab: GcHeapTab }) {
   const file = heap?.file;
   return (
     <div className={styles.root}>
-      <Toolbar className={runStyles.toolbar} orientation="vertical" aria-label={tx("Heap snapshot actions")}>
+      <ToolWindowRail className={runStyles.toolbar} aria-label={tx("Heap snapshot actions")}>
         <div className={runStyles.toolbarGroup}>
           <IconButton
             icon="refresh"
@@ -133,7 +134,7 @@ export function GcHeapPanel({ tab }: { tab: GcHeapTab }) {
           )}
           {file && <IconButton icon="copy" title="Copy Path" onClick={() => void writeClipboardText(file)} />}
         </div>
-      </Toolbar>
+      </ToolWindowRail>
       <div className={styles.main}>
         <div className={styles.header}>
           {tab.capturing && <Spinner size={12} />}

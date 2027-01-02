@@ -6,7 +6,7 @@
  * scheme of the other kind is switched back to the theme's own, unless it was chosen
  * in the same change as the theme (one Apply of both).
  */
-import { Compartment, StateEffect } from "@codemirror/state";
+import { Compartment, StateEffect, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useProject } from "@/platform/project";
 import { editorFontVars, editorPrefs, fontWeightVars } from "@/platform/editorSettings";
@@ -48,18 +48,28 @@ const remeasureTheme = EditorView.theme({});
 const remeasureSlot = new Compartment();
 
 /**
- * Makes a view read its line height again after the root's font variables changed.
+ * Makes a view read its line height and character width again after a font change.
  * `requestMeasure` skips it while the content's height is the same, as in a file shorter
  * than its pane; a theme change does not, so this turns an empty theme on or off.
  */
 function remeasureFont(view: EditorView) {
   const slot = remeasureSlot.get(view.state);
   view.dispatch({
+    // A token's width can change without changing the line height. Redraw the caret too.
+    selection: view.state.selection,
+    annotations: Transaction.addToHistory.of(false),
     effects:
       slot === undefined
         ? StateEffect.appendConfig.of(remeasureSlot.of(remeasureTheme))
         : remeasureSlot.reconfigure(slot === remeasureTheme ? [] : remeasureTheme),
   });
+}
+
+function remeasureEditors() {
+  for (const dom of document.querySelectorAll<HTMLElement>(".cm-editor")) {
+    const view = EditorView.findFromDOM(dom);
+    if (view) remeasureFont(view);
+  }
 }
 
 export function installColorScheme(): () => void {
@@ -76,6 +86,10 @@ export function installColorScheme(): () => void {
     for (const [name, value] of Object.entries(fontVars()))
       if (!value) root.style.removeProperty(name);
       else if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
+    if (root.hasAttribute("data-disable-editor-italics") !== prefs.disableItalics) {
+      root.toggleAttribute("data-disable-editor-italics", prefs.disableItalics);
+      remeasureEditors();
+    }
   };
   let kind = root.dataset.theme;
   // The scheme set by the latest settings change, until the next task: the theme's
@@ -113,10 +127,7 @@ export function installColorScheme(): () => void {
   });
   const unsubscribePresentation = usePresentationMode.subscribe(() => {
     apply();
-    for (const dom of document.querySelectorAll<HTMLElement>(".cm-editor")) {
-      const view = EditorView.findFromDOM(dom);
-      if (view) remeasureFont(view);
-    }
+    remeasureEditors();
   });
   // The installed font list arrives after startup and changes how a family resolves (`monoFontFamily`).
   const unsubscribeFonts = useSystemFontStore.subscribe(apply);
@@ -146,6 +157,7 @@ export function installColorScheme(): () => void {
     clearTimeout(clearPicked);
     observer?.disconnect();
     el.remove();
+    root.removeAttribute("data-disable-editor-italics");
     for (const name of Object.keys(fontVars())) root.style.removeProperty(name);
   };
 }

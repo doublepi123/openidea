@@ -54,14 +54,14 @@
   flex: none;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-0-5);
+  gap: var(--toolbar-button-gap, var(--space-0-5));
 }
 
 .verticalGroup + .verticalGroup::before {
   content: "";
-  width: 16px;
+  width: var(--toolbar-separator-size, 16px);
   height: 1px;
-  margin: 3px 0;
+  margin: var(--toolbar-separator-margin, 3px) 0;
   background: var(--border-strong);
 }
 

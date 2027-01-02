@@ -1093,6 +1093,7 @@ spell_save_to_dictionary                     always             project_host bin
 spell_suggest                                always             project_host bindings async
 spring_route_sources                         trusted            project_host bindings async
 ssh_askpass_answer                           always             desktop      bindings sync
+ssh_keys_set                                 always             desktop      bindings sync
 ssh_legacy_passwords                         always             project_host bindings async
 ssh_needs_secret                             always             project_host bindings async
 ssh_open_terminal                            always             desktop      bindings async
@@ -1183,6 +1184,8 @@ unity_pipeline_state                         trusted            project_host bin
 unity_project_model                          always             project_host bindings async
 unity_recompile_scripts                      trusted            project_host bindings async
 unity_run_tests                              trusted            project_host bindings async
+unreal_refresh_compile_database              trusted            project_host bindings async
+unreal_targets                               always             project_host bindings async
 user_font_data                               always             desktop      -        async
 vcs_accept_conflict_side                     trusted            project_host bindings async
 vcs_add_to_ignore                            trusted            project_host bindings async

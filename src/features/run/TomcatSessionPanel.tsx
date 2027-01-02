@@ -8,6 +8,7 @@ import { basename } from "@/platform/project";
 import { setConsoleSoftWrap, useWorkflowSettings } from "@/platform/workflowSettings";
 import { Icon, IconButton, SplitGroup, SplitHandle, SplitPanel, T, Tabs, type TabItem } from "@/ui";
 import { SERVICES_WINDOW } from "@/workbench/contributions";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import { showApplicationUpdate, useApplicationUpdates } from "./applicationUpdate";
 import { ConsoleView } from "./ConsoleView";
 import { configuredBrowserFor } from "./browserField";
@@ -45,6 +46,7 @@ import {
   type TomcatTabId,
 } from "./tomcatSession";
 import { isUpdatable } from "./updatePolicies";
+import toolbarStyles from "@/ui/Toolbar.module.css";
 import styles from "./TomcatSession.module.css";
 
 function sessionFailed(s: RunSession): boolean {
@@ -150,11 +152,9 @@ export function TomcatServerTab({
   return (
     <div className={styles.paneShell}>
       {showConsoleToolbar && (
-        <div
-          className={styles.verticalToolbar}
-          role="toolbar"
-          aria-orientation="vertical"
-          aria-label={tx("Console actions")}
+        <ToolWindowRail
+          className={clsx(styles.verticalToolbar, toolbarStyles.toolWindowRailTight)}
+          aria-label="Console actions"
         >
           <div className={styles.verticalGroup}>
             <IconButton
@@ -187,7 +187,7 @@ export function TomcatServerTab({
               onClick={() => void executeAction("run.editConfigs", session.config.id)}
             />
           </div>
-        </div>
+        </ToolWindowRail>
       )}
       <div className={styles.mainColumn}>
         <div className={styles.statusBar}>
@@ -273,12 +273,7 @@ export function TomcatDeploymentTab({ session }: { session: RunSession }) {
 
   return (
     <div className={styles.paneShell}>
-      <div
-        className={styles.verticalToolbar}
-        role="toolbar"
-        aria-orientation="vertical"
-        aria-label={tx("Deployment actions")}
-      >
+      <ToolWindowRail className={styles.verticalToolbar} aria-label="Deployment actions">
         <div className={styles.verticalGroup}>
           <IconButton
             icon="run"
@@ -317,7 +312,7 @@ export function TomcatDeploymentTab({ session }: { session: RunSession }) {
             onClick={() => void refreshTomcatDeployments(session.id, session.config)}
           />
         </div>
-      </div>
+      </ToolWindowRail>
       <SplitGroup
         orientation="horizontal"
         id={`tomcat-deploy-${session.id}`}
@@ -460,7 +455,7 @@ export function TomcatLogTab({ session, logKind }: { session: RunSession; logKin
 
   return (
     <div className={styles.paneShell}>
-      <div className={styles.verticalToolbar} role="toolbar" aria-orientation="vertical" aria-label={tx("Log actions")}>
+      <ToolWindowRail className={styles.verticalToolbar} aria-label="Log actions">
         <div className={styles.verticalGroup}>
           <IconButton
             icon="search"
@@ -488,7 +483,7 @@ export function TomcatLogTab({ session, logKind }: { session: RunSession; logKin
           />
           <IconButton icon="trash" title="Clear All" onClick={() => clearTomcatLog(session.id, generation, logKind)} />
         </div>
-      </div>
+      </ToolWindowRail>
       <div className={styles.mainColumn}>
         <div className={styles.logFileHeader}>
           <span className={styles.logFileName}>{buf.file ? basename(buf.file) : waitingText}</span>

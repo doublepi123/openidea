@@ -405,7 +405,10 @@ fn init_process_env(base: &std::path::Path) {
     ide_dap::adapter::set_tools_root(ide_tools::tools_dir(&data_dir));
     ide_sdk::java::add_jdk_root(&ide_tools::jdk::jdks_dir(&data_dir));
     #[cfg(unix)]
-    ide_host::git_logins::set_up(base);
+    {
+        ide_host::git_logins::set_up(base);
+        ide_host::ssh_keys::set_up(base);
+    }
 }
 
 fn server_home() -> PathBuf {
@@ -454,7 +457,10 @@ async fn run(base: PathBuf, mode: Mode) -> RunOutcome {
             start_mcp(&host, &base);
             ide_host::client_secrets::keep_on_desktop(peer.clone());
             #[cfg(unix)]
-            ide_host::git_logins::serve(&base, host.clone(), peer.clone());
+            {
+                ide_host::git_logins::serve(&base, host.clone(), peer.clone());
+                ide_host::ssh_keys::serve(&base, host.clone(), peer.clone());
+            }
             let plugins = start_plugins(&plugins_data, &host, peer.clone());
             inherit_trust(&host);
             tracing::info!("openidea-server {} ready", env!("CARGO_PKG_VERSION"));
@@ -550,7 +556,10 @@ async fn run(base: PathBuf, mode: Mode) -> RunOutcome {
             start_mcp(&host, &base);
             ide_host::client_secrets::keep_on_desktop(clients.clone());
             #[cfg(unix)]
-            ide_host::git_logins::serve(&base, host.clone(), clients.clone());
+            {
+                ide_host::git_logins::serve(&base, host.clone(), clients.clone());
+                ide_host::ssh_keys::serve(&base, host.clone(), clients.clone());
+            }
             let plugins = start_plugins(&plugins_data, &host, clients.clone());
             inherit_trust(&host);
             tracing::info!("openidea-server {} daemon ready at {}", env!("CARGO_PKG_VERSION"), socket.display());

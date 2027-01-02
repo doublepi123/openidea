@@ -65,7 +65,7 @@ export function useMcpSignIns(
       };
       show({ abort });
       try {
-        setSignIns(await backend.signIn(server.id, (url, take) => show({ url, take, abort }), abort.signal));
+        setSignIns(await backend.signIn(server, (url, take) => show({ url, take, abort }), abort.signal));
         show(undefined);
         onSignedIn(server);
       } catch (e: unknown) {

@@ -53,6 +53,8 @@ pub struct AdapterSpec {
     /// What a connection to that running adapter sends before its first message (java-debug
     /// 0.60.1+ authenticates each connection with a session token).
     pub server_preamble: Option<String>,
+    /// How long to keep trying to connect to that running adapter; `None` is the default wait.
+    pub server_timeout: Option<Duration>,
     /// `host:port` of an adapter inside another program (the Godot editor): connected to
     /// when it accepts, else `command` is started.
     pub connect: Option<String>,
@@ -207,6 +209,7 @@ pub fn resolve(config: &DebuggerConfig, cwd: PathBuf) -> AdapterSpec {
         launch_env: Vec::new(),
         server_host: None,
         server_preamble: None,
+        server_timeout: None,
         connect: config.connect.clone(),
         pinned: config.pinned.clone(),
         resolve_lazy_variables: config.resolve_lazy_variables,
@@ -785,6 +788,7 @@ impl AdapterLauncher for ProcessLauncher {
                     Some(host) => (host, CONNECT_TIMEOUT),
                     None => (LOOPBACK, Duration::from_secs(5)),
                 };
+                let timeout = spec.server_timeout.unwrap_or(timeout);
                 let mut stream = connect_with_retries(host, port, None, None, timeout).await?;
                 if let Some(preamble) = &spec.server_preamble {
                     use tokio::io::AsyncWriteExt;
@@ -1669,6 +1673,42 @@ mod tests {
         let mut received = vec![0; expected.len()];
         server.read_exact(&mut received).await.unwrap();
         assert_eq!(received, expected);
+    }
+
+    /// A headless Delve serves only its first connection, so waiting for the port must not use it up.
+    #[tokio::test]
+    async fn waiting_for_a_starting_adapter_makes_one_connection() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let port = free_port().unwrap();
+        let mut spec = resolve(&builtin("delve").unwrap(), PathBuf::new());
+        spec.server_host = Some(LOOPBACK.into());
+        spec.server_timeout = Some(Duration::from_secs(20));
+        let server = async {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let listener = tokio::net::TcpListener::bind((LOOPBACK, port)).await.unwrap();
+            let (mut first, _) = listener.accept().await.unwrap();
+            drop(listener);
+            let mut received = [0; 2];
+            first.read_exact(&mut received).await.unwrap();
+            received
+        };
+        let client = async {
+            let mut io = ProcessLauncher.launch(spec, Some(port)).await.unwrap();
+            io.writer.write_all(b"{}").await.unwrap();
+            io
+        };
+        let (received, _io) = tokio::join!(server, client);
+        assert_eq!(&received, b"{}");
+    }
+
+    #[tokio::test]
+    async fn the_wait_for_a_running_adapter_ends_at_its_timeout() {
+        let mut spec = resolve(&builtin("delve").unwrap(), PathBuf::new());
+        spec.server_host = Some(LOOPBACK.into());
+        spec.server_timeout = Some(Duration::from_millis(300));
+        let started = Instant::now();
+        assert!(ProcessLauncher.launch(spec, Some(free_port().unwrap())).await.is_err());
+        assert!(started.elapsed() < CONNECT_TIMEOUT, "{:?}", started.elapsed());
     }
 
     #[cfg(unix)]

@@ -1173,6 +1173,8 @@ pub fn projected_mcp_servers(
                 env: srv.env.into_iter().map(|(name, value)| McpKeyValue { name, value }).collect(),
                 url: srv.url,
                 headers: srv.headers.into_iter().map(|(name, value)| McpKeyValue { name, value }).collect(),
+                oauth: None,
+                has_client_secret: false,
                 agents: srv.agents,
                 unapproved: false,
                 plugin_id: Some(state.plugin.id.clone()),

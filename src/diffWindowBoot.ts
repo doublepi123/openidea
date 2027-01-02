@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { activateDiffEditing } from "./editor/core/diffEditing";
 import { activateDiffLsp } from "./editor/lsp";
 import { installLocaleSync } from "./features/app/locale";
 import { installMenuBridge } from "./features/app/menuBridge";
@@ -19,6 +20,7 @@ export function bootDiffWindow(parent: string): ComponentType {
     ["settings", trackRuntimeSettings],
     ["vim", vim],
     ["menu", installMenuBridge],
+    ["editing", activateDiffEditing],
     ["lsp", activateDiffLsp],
     ["vcs", vcs],
     ["diff", () => activateDiffWindow(parent)],

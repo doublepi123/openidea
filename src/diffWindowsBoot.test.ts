@@ -19,6 +19,7 @@ type Boot = (parent: string) => ComponentType;
 let boots: Record<"diff" | "comparison" | "deployment" | "editor", Boot>;
 
 let vim: () => unknown;
+let editing: () => unknown;
 
 describe("windows showing diffs", () => {
   beforeAll(async () => {
@@ -28,6 +29,7 @@ describe("windows showing diffs", () => {
     const deployment = await import("./deploymentWindowBoot");
     const editor = await import("./editorWindowBoot");
     vim = (await import("./features/vim")).activate;
+    editing = (await import("./editor/core/diffEditing")).activateDiffEditing;
     boots = {
       editor: editor.bootEditorWindow,
       diff: diff.bootDiffWindow,
@@ -48,5 +50,11 @@ describe("windows showing diffs", () => {
   it.each(["diff", "comparison", "deployment", "editor"] as const)("%s window starts Vim mode", (name) => {
     boots[name]("main");
     expect(steps.map(([, run]) => run)).toContain(vim);
+  });
+
+  // The comparison window has the whole editor core, with these among its actions.
+  it.each(["diff", "deployment"] as const)("%s window has the text actions of its diff panes", (name) => {
+    boots[name]("main");
+    expect(steps.map(([, run]) => run)).toContain(editing);
   });
 });

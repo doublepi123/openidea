@@ -223,7 +223,7 @@ export const commands = {
 	/**  Removes a User or Workspace MCP server and returns the updated list. */
 	agentMcpRemove: (id: string) => typedError<McpServer_Serialize[], IdeError>(__TAURI_INVOKE("agent_mcp_remove", { id })),
 	/**  Creates or updates a User or Workspace MCP server and returns the updated list. */
-	agentMcpSave: (input: McpServerInput) => typedError<McpServer_Serialize[], IdeError>(__TAURI_INVOKE("agent_mcp_save", { input })),
+	agentMcpSave: (input: McpServerInput_Deserialize) => typedError<McpServer_Serialize[], IdeError>(__TAURI_INVOKE("agent_mcp_save", { input })),
 	/**
 	 *  Parses and saves one or more MCP servers from a pasted JSON snippet (`{"mcpServers": {...}}` or
 	 *  single server object).
@@ -3663,6 +3663,8 @@ export const commands = {
 	springRouteSources: () => typedError<RouteSource[], IdeError>(__TAURI_INVOKE("spring_route_sources")),
 	/**  Answers an `IdeEvent::Askpass` prompt (`None`: cancelled); every window drops it. */
 	sshAskpassAnswer: (id: number, answer: string | null, remember: boolean) => __TAURI_INVOKE<void>("ssh_askpass_answer", { id, answer, remember }),
+	/**  The same for the keys of the SSH agent. */
+	sshKeysSet: (project: string, allow: boolean | null) => typedError<null, IdeError>(__TAURI_INVOKE("ssh_keys_set", { project, allow })),
 	/**  `Some` means legacy credentials remain in plaintext on this host. */
 	sshLegacyPasswords: (action: LegacyPasswordAction) => typedError<string | null, IdeError>(__TAURI_INVOKE("ssh_legacy_passwords", { action })),
 	/**  Whether connecting with configuration `id` needs a password first. */
@@ -3987,6 +3989,20 @@ export const commands = {
 	 *  through Editor reloads, publishes failed tests to Problems and returns the completed run.
 	 */
 	unityRunTests: (mode: UnityTestMode, filter: string | null, request: RequestId) => typedError<UnityTestRun, IdeError>(__TAURI_INVOKE("unity_run_tests", { mode, filter, request })),
+	/**  Makes the compile database clangd reads for the open Unreal Engine project again, in the background. */
+	unrealRefreshCompileDatabase: () => typedError<null, IdeError>(__TAURI_INVOKE("unreal_refresh_compile_database")),
+	/**
+	 *  The targets of the Unreal Engine project in the open folder and what is built; `None` without
+	 *  C++ code or an engine. Reading them runs nothing; `query` asks UnrealBuildTool, which also
+	 *  knows the other platforms, and is ignored until the project is trusted.
+	 */
+	unrealTargets: (query: boolean) => typedError<{
+	targets: UnrealTarget[],
+	/**  The chosen target, platform and configuration, or what replaces a choice that can't be built. */
+	target: string,
+	platform: string,
+	configuration: Configuration,
+} | null, IdeError>(__TAURI_INVOKE("unreal_targets", { query })),
 	vcsAcceptConflictSide: (paths: string[], side: ConflictSide) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_accept_conflict_side", { paths, side })),
 	vcsAddToIgnore: (paths: string[], destination: IgnoreDestination) => typedError<IpcPath[], IdeError>(__TAURI_INVOKE("vcs_add_to_ignore", { paths, destination })),
 	vcsAddWorktree: (repo: string | null, path: string, commitish: string, newBranch: string | null, copyConfig: boolean | null, setup: {
@@ -5819,6 +5835,7 @@ export type AgentMcpServer_Deserialize = {
 	env?: { [key in string]: string },
 	url?: string | null,
 	headers?: { [key in string]: string },
+	oauth?: McpOauth_Deserialize | null,
 	/**
 	 *  Agent provider ids this server is enabled for (e.g. `["claude", "codex"]`);
 	 *  empty means enabled for all agents.
@@ -5839,6 +5856,7 @@ export type AgentMcpServer_Serialize = {
 	env?: { [key in string]: string },
 	url?: string | null,
 	headers?: { [key in string]: string },
+	oauth?: McpOauth_Serialize | null,
 	/**
 	 *  Agent provider ids this server is enabled for (e.g. `["claude", "codex"]`);
 	 *  empty means enabled for all agents.
@@ -8772,7 +8790,8 @@ export type BeforeLaunchTask_Deserialize = {
 	 *  `tool` (external tool id) |
 	 *  `command` (a shell command line) | `toolWindow` (tool window id) |
 	 *  `maven` / `gradle` (goals or tasks command line) |
-	 *  `dotnetBuild` / `unrealBuild` (the configuration's own project).
+	 *  `dotnetBuild` (the configuration's own project) |
+	 *  `unrealBuild` / `unrealCook` (the name of a build target; empty = the editor's).
 	 */
 	kind: string,
 	target?: string,
@@ -8787,7 +8806,8 @@ export type BeforeLaunchTask_Serialize = {
 	 *  `tool` (external tool id) |
 	 *  `command` (a shell command line) | `toolWindow` (tool window id) |
 	 *  `maven` / `gradle` (goals or tasks command line) |
-	 *  `dotnetBuild` / `unrealBuild` (the configuration's own project).
+	 *  `dotnetBuild` (the configuration's own project) |
+	 *  `unrealBuild` / `unrealCook` (the name of a build target; empty = the editor's).
 	 */
 	kind: string,
 	target?: string,
@@ -10296,6 +10316,8 @@ export type ComposerInstallState = {
 	root: IpcPath,
 	reason: ComposerInstall,
 };
+
+export type Configuration = "Debug" | "DebugGame" | "Development" | "Test" | "Shipping";
 
 /**  Read-only CPU / memory limits read from `devcontainer.json` (`runArgs`) or Compose. */
 export type ConfiguredResourceLimits = {
@@ -13470,6 +13492,7 @@ export type EditorSettings_Deserialize = {
 	/**  Colours the rainbow bracket depth cycles through (2–5). */
 	rainbowBracketColors?: number,
 	ligatures?: boolean,
+	disableItalics?: boolean,
 	/**  Editor › Font and Tools › Terminal › Font: the font pickers list only monospaced fonts. */
 	onlyMonospacedFonts?: boolean,
 	/**  Fallback font for glyphs the main font lacks; empty = none. */
@@ -13553,6 +13576,7 @@ export type EditorSettings_Serialize = {
 	/**  Colours the rainbow bracket depth cycles through (2–5). */
 	rainbowBracketColors: number,
 	ligatures: boolean,
+	disableItalics: boolean,
 	/**  Editor › Font and Tools › Terminal › Font: the font pickers list only monospaced fonts. */
 	onlyMonospacedFonts: boolean,
 	/**  Fallback font for glyphs the main font lacks; empty = none. */
@@ -13687,6 +13711,11 @@ export type EngineChanges = {
 	files: string[],
 	/**  The Unreal Editor itself is one of them. */
 	editor: boolean,
+	/**
+	 *  The engine was never built for this target, configuration and platform, so the build
+	 *  compiles a large part of it. No file is listed.
+	 */
+	firstBuild: boolean,
 };
 
 export type EntryKind = "file" | "dir" | "symlink";
@@ -14920,10 +14949,12 @@ export type GitSettings = {
 	 *  the system git reads correctly) instead of in process.
 	 */
 	cliStatus?: boolean,
-	/**  Dev containers may ask this computer for Git logins, name and email. The desktop's own setting. */
+	/**  Dev containers may ask this computer for Git logins, SSH keys, name and email. The desktop's own setting. */
 	shareWithContainers?: boolean,
 	/**  Project folder → whether its dev container may use this computer's Git logins, as the user answered. */
 	containerLogins?: { [key in string]: boolean },
+	/**  The same for the keys of this computer's SSH agent. */
+	containerKeys?: { [key in string]: boolean },
 };
 
 export type GitSigningConfig = {
@@ -18618,6 +18649,32 @@ export type McpKeyValue = {
 	value: string,
 };
 
+/**
+ *  The app the user registered for OpenIDEA at the authorization server of a remote MCP server, for
+ *  one that registers apps only by hand. Its secret is no setting: it is kept with the sign-ins.
+ */
+export type McpOauth = McpOauth_Serialize | McpOauth_Deserialize;
+
+/**
+ *  The app the user registered for OpenIDEA at the authorization server of a remote MCP server, for
+ *  one that registers apps only by hand. Its secret is no setting: it is kept with the sign-ins.
+ */
+export type McpOauth_Deserialize = {
+	clientId?: string,
+	/**  The port of `http://127.0.0.1:<port>/callback`, when the registration names one; otherwise any free one. */
+	callbackPort?: number | null,
+};
+
+/**
+ *  The app the user registered for OpenIDEA at the authorization server of a remote MCP server, for
+ *  one that registers apps only by hand. Its secret is no setting: it is kept with the sign-ins.
+ */
+export type McpOauth_Serialize = {
+	clientId: string,
+	/**  The port of `http://127.0.0.1:<port>/callback`, when the registration names one; otherwise any free one. */
+	callbackPort?: number | null,
+};
+
 /**  Result of testing/probing an MCP server (`initialize` + `tools/list`). */
 export type McpProbeResult = {
 	ok: boolean,
@@ -18719,7 +18776,10 @@ export type McpScope = "user" | "workspace";
 export type McpServer = McpServer_Serialize | McpServer_Deserialize;
 
 /**  Payload for creating or updating a user or workspace MCP server. */
-export type McpServerInput = {
+export type McpServerInput = McpServerInput_Serialize | McpServerInput_Deserialize;
+
+/**  Payload for creating or updating a user or workspace MCP server. */
+export type McpServerInput_Deserialize = {
 	id?: string | null,
 	name: string,
 	scope: McpScope,
@@ -18730,8 +18790,34 @@ export type McpServerInput = {
 	env?: McpKeyValue[],
 	url?: string | null,
 	headers?: McpKeyValue[],
+	oauth?: McpOauth_Deserialize | null,
+	/**  The secret of `oauth`; `None` keeps the saved one, an empty one forgets it. */
+	clientSecret?: string | null,
 	/**  Agent provider ids this server is enabled for; empty means enabled for all agents. */
 	agents?: string[],
+	/**  Canonical MCP registry server identifier when installed from an MCP registry. */
+	registryName?: string | null,
+	/**  Normalized MCP registry base URL when installed from an MCP registry. */
+	registryUrl?: string | null,
+};
+
+/**  Payload for creating or updating a user or workspace MCP server. */
+export type McpServerInput_Serialize = {
+	id: string | null,
+	name: string,
+	scope: McpScope,
+	transport: McpTransport,
+	enabled: boolean,
+	command: string | null,
+	args: string[],
+	env: McpKeyValue[],
+	url: string | null,
+	headers: McpKeyValue[],
+	oauth?: McpOauth_Serialize | null,
+	/**  The secret of `oauth`; `None` keeps the saved one, an empty one forgets it. */
+	clientSecret?: string | null,
+	/**  Agent provider ids this server is enabled for; empty means enabled for all agents. */
+	agents: string[],
 	/**  Canonical MCP registry server identifier when installed from an MCP registry. */
 	registryName?: string | null,
 	/**  Normalized MCP registry base URL when installed from an MCP registry. */
@@ -18961,6 +19047,9 @@ export type McpServer_Deserialize = {
 	env: McpKeyValue[],
 	url: string | null,
 	headers: McpKeyValue[],
+	oauth?: McpOauth_Deserialize | null,
+	/**  A client secret is saved for `url` and the client id of `oauth`. */
+	hasClientSecret?: boolean,
 	/**  Agent provider ids this server is enabled for; empty means enabled for all agents. */
 	agents?: string[],
 	/**  True when this Workspace server was added outside OpenIDEA and has not been approved yet. */
@@ -18987,6 +19076,9 @@ export type McpServer_Serialize = {
 	env: McpKeyValue[],
 	url: string | null,
 	headers: McpKeyValue[],
+	oauth?: McpOauth_Serialize | null,
+	/**  A client secret is saved for `url` and the client id of `oauth`. */
+	hasClientSecret: boolean,
 	/**  Agent provider ids this server is enabled for; empty means enabled for all agents. */
 	agents: string[],
 	/**  True when this Workspace server was added outside OpenIDEA and has not been approved yet. */
@@ -24218,6 +24310,8 @@ export type Settings_Deserialize = {
 	/**  Build, Execution, Deployment › Run Targets. */
 	runTargets?: RunTarget[],
 	cmake?: CMakeSettings_Deserialize,
+	/**  What an Unreal Engine project builds. */
+	unreal?: UnrealSettings,
 	/**  Build, Execution, Deployment › Toolchains; the first is the default. */
 	toolchains?: Toolchain[],
 	/**  Settings › Agents. */
@@ -24314,6 +24408,8 @@ export type Settings_Serialize = {
 	/**  Build, Execution, Deployment › Run Targets. */
 	runTargets: RunTarget[],
 	cmake: CMakeSettings_Serialize,
+	/**  What an Unreal Engine project builds. */
+	unreal: UnrealSettings,
 	/**  Build, Execution, Deployment › Toolchains; the first is the default. */
 	toolchains: Toolchain[],
 	/**  Settings › Agents. */
@@ -25779,6 +25875,8 @@ export type TableSort = {
 	descending: boolean,
 };
 
+export type TargetKind = "game" | "editor" | "client" | "server" | "program";
+
 /**  A long-running background task shown in the status bar. */
 export type TaskId = number;
 
@@ -26938,6 +27036,16 @@ export type UnrealEngine = {
 	id: string,
 	/**  Absolute engine root. */
 	root: string,
+	/**  `5.9.1`, or `5.9` without a patch; `None` when the engine's `Build.version` can't be read. */
+	version: string | null,
+	/**  Built from source, not installed by Epic's launcher. */
+	sourceBuild: boolean,
+};
+
+/**  A platform and the configurations a kind of target can be built in for it. */
+export type UnrealPlatform = {
+	name: string,
+	configurations: Configuration[],
 };
 
 export type UnrealProjectInfo = {
@@ -26946,6 +27054,35 @@ export type UnrealProjectInfo = {
 	 *  only reason such a project offers no run configuration at all.
 	 */
 	engine: UnrealEngine | null,
+};
+
+/**
+ *  What an Unreal Engine project builds and runs. Empty or no longer possible = the editor
+ *  target, in Development, for this computer's platform.
+ */
+export type UnrealSettings = {
+	/**  The name of a `Source/<name>.Target.cs`. */
+	target?: string,
+	/**  `Debug`, `DebugGame`, `Development`, `Test` or `Shipping`. */
+	configuration?: string,
+	/**  The name UnrealBuildTool uses (`Win64`, `Android`). */
+	platform?: string,
+};
+
+export type UnrealTarget = {
+	name: string,
+	kind: TargetKind,
+	/**  What the engine can build it for. */
+	platforms: UnrealPlatform[],
+};
+
+/**  The targets of an Unreal Engine project, and what is built. */
+export type UnrealTargets = {
+	targets: UnrealTarget[],
+	/**  The chosen target, platform and configuration, or what replaces a choice that can't be built. */
+	target: string,
+	platform: string,
+	configuration: Configuration,
 };
 
 /**  A file waiting for `p4 resolve`. */
@@ -27407,40 +27544,52 @@ export type WindowRequest = WindowRequest_Serialize | WindowRequest_Deserialize;
 /**  A request that the invoking window acknowledges through plugin_answer_command. */
 export type WindowRequest_Deserialize = 
 /**  Connect and introspect using the normal Database action in this window. */
-({ kind: "databaseConnect"; id: string }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never } | 
+({ kind: "databaseConnect"; id: string }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; debugger?: never; draft?: never; env?: never; goals?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | 
 /**  Open and acknowledge validation by the shared content editor. */
-({ kind: "contentTab"; tab: ContentTab }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; title?: never } | 
+({ kind: "contentTab"; tab: ContentTab }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; debugger?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; timeoutMs?: never; title?: never } | 
 /**  Open the native comparison of two commits in this window's Compare tool window. */
-({ kind: "revisionComparison"; comparison: RevisionComparison; project: string }) & { args?: never; config?: never; configId?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; saveConfiguration?: never; tab?: never; title?: never } | ({ kind: "run"; operation: string; config: RunConfig_Deserialize; debug: boolean }) & { args?: never; comparison?: never; configId?: never; cwd?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never } | ({ kind: "terminal"; operation: string; key: string; title: string; program: IpcPath; args: string[]; env: { [key in string]: string }; cwd: IpcPath }) & { comparison?: never; config?: never; configId?: never; debug?: never; draft?: never; goals?: never; id?: never; name?: never; pom?: never; project?: never; saveConfiguration?: never; tab?: never } | 
+({ kind: "revisionComparison"; comparison: RevisionComparison; project: string }) & { args?: never; config?: never; configId?: never; cwd?: never; debug?: never; debugger?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | ({ kind: "run"; operation: string; config: RunConfig_Deserialize; debug: boolean }) & { args?: never; comparison?: never; configId?: never; cwd?: never; debugger?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; module?: never; name?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | ({ kind: "terminal"; operation: string; key: string; title: string; program: IpcPath; args: string[]; env: { [key in string]: string }; cwd: IpcPath }) & { comparison?: never; config?: never; configId?: never; debug?: never; debugger?: never; draft?: never; goals?: never; id?: never; module?: never; name?: never; pom?: never; port?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never } | 
 /**  Stop an active run/debug session belonging to this plugin (API 1.21). */
-({ kind: "stopRun"; id: string }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never } | 
+({ kind: "stopRun"; id: string }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; debugger?: never; draft?: never; env?: never; goals?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | 
 /**  Create or update a saved run configuration for one of this plugin's own types (API 1.21). */
-({ kind: "upsertRunConfiguration"; draft: RunConfigDraft }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never } | 
+({ kind: "upsertRunConfiguration"; draft: RunConfigDraft }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; debugger?: never; env?: never; goals?: never; id?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | 
 /**  Open Run/Debug Configurations dialog, optionally selecting `config_id` (API 1.21). */
-({ kind: "openEditConfigurations"; configId: string | null }) & { args?: never; comparison?: never; config?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never } | 
+({ kind: "openEditConfigurations"; configId: string | null }) & { args?: never; comparison?: never; config?: never; cwd?: never; debug?: never; debugger?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | 
 /**  Trigger native Maven reload in the invoking window (API 1.23). */
-({ kind: "mavenReload" }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never } | 
+({ kind: "mavenReload" }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; debugger?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | 
 /**  Run, debug, or save a Maven goal configuration in the invoking window (API 1.23). */
-({ kind: "mavenRun"; pom: string; goals: string[]; debug: boolean; name: string | null; saveConfiguration: boolean }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; draft?: never; env?: never; id?: never; key?: never; operation?: never; program?: never; project?: never; tab?: never; title?: never };
+({ kind: "mavenRun"; pom: string; goals: string[]; debug: boolean; name: string | null; saveConfiguration: boolean }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debugger?: never; draft?: never; env?: never; id?: never; key?: never; module?: never; operation?: never; port?: never; program?: never; project?: never; run?: never; tab?: never; timeoutMs?: never; title?: never } | 
+/**
+ *  Attach this window's debugger to the loopback debug port of this plugin's run (API 1.28):
+ *  `debugger` "java" (JDWP), "python" (debugpy) or "go" (Delve); `timeout_ms` caps the wait
+ *  for the port to open while the process starts; `module` maps breakpoints' sources.
+ */
+({ kind: "attachDebugger"; run: string; debugger: string; port: number; timeoutMs: number | null; module: string | null }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never };
 
 /**  A request that the invoking window acknowledges through plugin_answer_command. */
 export type WindowRequest_Serialize = 
 /**  Connect and introspect using the normal Database action in this window. */
-({ kind: "databaseConnect"; id: string }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never } | 
+({ kind: "databaseConnect"; id: string }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; debugger?: never; draft?: never; env?: never; goals?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | 
 /**  Open and acknowledge validation by the shared content editor. */
-({ kind: "contentTab"; tab: ContentTab }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; title?: never } | 
+({ kind: "contentTab"; tab: ContentTab }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; debugger?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; timeoutMs?: never; title?: never } | 
 /**  Open the native comparison of two commits in this window's Compare tool window. */
-({ kind: "revisionComparison"; comparison: RevisionComparison; project: string }) & { args?: never; config?: never; configId?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; saveConfiguration?: never; tab?: never; title?: never } | ({ kind: "run"; operation: string; config: RunConfig_Serialize; debug: boolean }) & { args?: never; comparison?: never; configId?: never; cwd?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never } | ({ kind: "terminal"; operation: string; key: string; title: string; program: IpcPath; args: string[]; env: { [key in string]: string }; cwd: IpcPath }) & { comparison?: never; config?: never; configId?: never; debug?: never; draft?: never; goals?: never; id?: never; name?: never; pom?: never; project?: never; saveConfiguration?: never; tab?: never } | 
+({ kind: "revisionComparison"; comparison: RevisionComparison; project: string }) & { args?: never; config?: never; configId?: never; cwd?: never; debug?: never; debugger?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | ({ kind: "run"; operation: string; config: RunConfig_Serialize; debug: boolean }) & { args?: never; comparison?: never; configId?: never; cwd?: never; debugger?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; module?: never; name?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | ({ kind: "terminal"; operation: string; key: string; title: string; program: IpcPath; args: string[]; env: { [key in string]: string }; cwd: IpcPath }) & { comparison?: never; config?: never; configId?: never; debug?: never; debugger?: never; draft?: never; goals?: never; id?: never; module?: never; name?: never; pom?: never; port?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never } | 
 /**  Stop an active run/debug session belonging to this plugin (API 1.21). */
-({ kind: "stopRun"; id: string }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never } | 
+({ kind: "stopRun"; id: string }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; debugger?: never; draft?: never; env?: never; goals?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | 
 /**  Create or update a saved run configuration for one of this plugin's own types (API 1.21). */
-({ kind: "upsertRunConfiguration"; draft: RunConfigDraft }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never } | 
+({ kind: "upsertRunConfiguration"; draft: RunConfigDraft }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; debugger?: never; env?: never; goals?: never; id?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | 
 /**  Open Run/Debug Configurations dialog, optionally selecting `config_id` (API 1.21). */
-({ kind: "openEditConfigurations"; configId: string | null }) & { args?: never; comparison?: never; config?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never } | 
+({ kind: "openEditConfigurations"; configId: string | null }) & { args?: never; comparison?: never; config?: never; cwd?: never; debug?: never; debugger?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | 
 /**  Trigger native Maven reload in the invoking window (API 1.23). */
-({ kind: "mavenReload" }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never } | 
+({ kind: "mavenReload" }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; debugger?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; module?: never; name?: never; operation?: never; pom?: never; port?: never; program?: never; project?: never; run?: never; saveConfiguration?: never; tab?: never; timeoutMs?: never; title?: never } | 
 /**  Run, debug, or save a Maven goal configuration in the invoking window (API 1.23). */
-({ kind: "mavenRun"; pom: string; goals: string[]; debug: boolean; name: string | null; saveConfiguration: boolean }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; draft?: never; env?: never; id?: never; key?: never; operation?: never; program?: never; project?: never; tab?: never; title?: never };
+({ kind: "mavenRun"; pom: string; goals: string[]; debug: boolean; name: string | null; saveConfiguration: boolean }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debugger?: never; draft?: never; env?: never; id?: never; key?: never; module?: never; operation?: never; port?: never; program?: never; project?: never; run?: never; tab?: never; timeoutMs?: never; title?: never } | 
+/**
+ *  Attach this window's debugger to the loopback debug port of this plugin's run (API 1.28):
+ *  `debugger` "java" (JDWP), "python" (debugpy) or "go" (Delve); `timeout_ms` caps the wait
+ *  for the port to open while the process starts; `module` maps breakpoints' sources.
+ */
+({ kind: "attachDebugger"; run: string; debugger: string; port: number; timeoutMs: number | null; module: string | null }) & { args?: never; comparison?: never; config?: never; configId?: never; cwd?: never; debug?: never; draft?: never; env?: never; goals?: never; id?: never; key?: never; name?: never; operation?: never; pom?: never; program?: never; project?: never; saveConfiguration?: never; tab?: never; title?: never };
 
 export type WindowTab = WindowTab_Serialize | WindowTab_Deserialize;
 

@@ -805,13 +805,13 @@ pub(crate) fn run_with_saved_credentials_raw(
 pub const LOGIN_PROGRAM: &str = "openidea-git-askpass";
 
 fn suppress_credential_prompts(cmd: &mut Command) {
-    cmd.env("GCM_INTERACTIVE", "never");
+    // For the askpass programs of ours, and for the SSH agent of a dev container.
+    cmd.env("GCM_INTERACTIVE", "never").env(ide_core::process::ASKPASS_SILENT_ENV, "1");
     let ide_askpass = cmd.get_envs().any(|(key, value)| key == ide_core::process::ASKPASS_PORT_ENV && value.is_some());
     let program = cmd.get_envs().find(|(key, _)| *key == "GIT_ASKPASS");
     let program = program.map_or_else(|| std::env::var_os("GIT_ASKPASS"), |(_, value)| value.map(Into::into));
-    if ide_askpass || program.is_some_and(|program| Path::new(&program).ends_with(LOGIN_PROGRAM)) {
-        cmd.env(ide_core::process::ASKPASS_SILENT_ENV, "1");
-    } else {
+    let ours = ide_askpass || program.is_some_and(|program| Path::new(&program).ends_with(LOGIN_PROGRAM));
+    if !ours {
         cmd.args(["-c", "credential.interactive=false"]).env("GIT_ASKPASS", no_program());
     }
     if !ide_askpass {

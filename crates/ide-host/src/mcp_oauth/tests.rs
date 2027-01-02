@@ -66,7 +66,7 @@ impl Server {
     }
 
     fn target(&self) -> Target {
-        Target { key: KEY.into(), url: self.url(), sse: false, headers: BTreeMap::new() }
+        Target { key: KEY.into(), url: self.url(), sse: false, headers: BTreeMap::new(), client_id: None }
     }
 
     async fn serve(self: Arc<Self>, mut stream: TcpStream) {
@@ -439,6 +439,54 @@ async fn servers_differ_in_how_they_describe_and_register() {
     all.finish(KEY, &server.url(), &format!("code=c1&state={}", page.state)).await.unwrap();
     let saved = all.saved(KEY).unwrap();
     assert!(saved.client.auth == ClientAuth::Basic && saved.client.secret.as_deref() == Some("client-secret-1"));
+}
+
+#[tokio::test]
+async fn an_app_the_user_registered_is_used_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let all = sign_ins(tmp.path());
+    let manual = |methods: Value| Setup {
+        metadata: json!({ "registration_endpoint": null, "token_endpoint_auth_methods_supported": methods }),
+        ..Default::default()
+    };
+    let server = Server::start(manual(Value::Null)).await;
+    let target = || Target { client_id: Some("mine".into()), ..server.target() };
+    let sign_in = async || {
+        let page = all.start(target(), CALLBACK).await.unwrap();
+        let asked = query(&page.url);
+        assert_eq!((asked["client_id"].as_str(), asked["redirect_uri"].as_str()), ("mine", CALLBACK));
+        all.finish(KEY, &server.url(), &format!("code=c&state={}", page.state)).await.unwrap();
+        (all.saved(KEY).unwrap().client, server.bodies("/token").pop().unwrap())
+    };
+
+    let (client, asked) = sign_in().await;
+    assert!(client.auth == ClientAuth::None && asked.contains("client_id=mine"), "{asked}");
+
+    // A secret for another address or app is not sent.
+    all.set_client_secret(KEY, "https://elsewhere.test/mcp", "mine", "secret-9d").unwrap();
+    assert_eq!(sign_in().await.0.secret, None);
+    all.set_client_secret(KEY, &server.url(), "theirs", "secret-9d").unwrap();
+    assert_eq!(sign_in().await.0.secret, None);
+
+    all.set_client_secret(KEY, &server.url(), "mine", "secret-9d").unwrap();
+    let (client, asked) = sign_in().await;
+    assert!(client.auth == ClientAuth::Basic && client.secret.as_deref() == Some("secret-9d"));
+    assert!(!asked.contains("secret-9d"), "in the header only: {asked}");
+    server.setup.lock().metadata = manual(json!(["client_secret_post"])).metadata;
+    assert!(sign_in().await.1.contains("client_id=mine&client_secret=secret-9d"));
+    assert_eq!(files_containing(tmp.path(), "secret-9d"), Vec::<std::path::PathBuf>::new());
+    assert_eq!(server.bodies("/register").len(), 0);
+
+    // It outlives a sign-out and goes with the server.
+    all.sign_out(KEY);
+    let renamed = key(McpScope::User, None, "renamed");
+    all.renamed(KEY, &renamed).unwrap();
+    assert_eq!(all.client_secret(KEY, &server.url(), "mine"), None);
+    assert_eq!(all.client_secret(&renamed, &server.url(), "mine").as_deref(), Some("secret-9d"));
+    all.retain(McpScope::User, None, ["renamed".to_owned()].iter());
+    assert!(all.client_secret(&renamed, &server.url(), "mine").is_some());
+    all.retain(McpScope::User, None, [].iter());
+    assert_eq!(all.client_secret(&renamed, &server.url(), "mine"), None);
 }
 
 #[tokio::test]

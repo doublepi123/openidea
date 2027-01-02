@@ -48,19 +48,21 @@ function backendWith(servers: McpServer[], signIns: McpSignIn[] = []) {
     importWorkspace: async () => servers,
     testServer: vi.fn(async () => probe(null)),
     signIns: vi.fn(async () => current),
-    signIn: vi.fn((_id: string, onPage: Parameters<NonNullable<McpBackend["signIn"]>>[1], signal: AbortSignal) => {
-      onPage(PAGE);
-      return new Promise<McpSignIn[]>((resolve, reject) => {
-        answer = {
-          resolve: (list) => {
-            current = list;
-            resolve(list);
-          },
-          reject,
-        };
-        signal.addEventListener("abort", () => reject(new Error("cancelled")));
-      });
-    }),
+    signIn: vi.fn(
+      (_server: McpServer, onPage: Parameters<NonNullable<McpBackend["signIn"]>>[1], signal: AbortSignal) => {
+        onPage(PAGE);
+        return new Promise<McpSignIn[]>((resolve, reject) => {
+          answer = {
+            resolve: (list) => {
+              current = list;
+              resolve(list);
+            },
+            reject,
+          };
+          signal.addEventListener("abort", () => reject(new Error("cancelled")));
+        });
+      },
+    ),
     signOut: vi.fn(async (): Promise<McpSignIn[]> => (current = [])),
   } satisfies McpBackend;
   return { backend, answer: () => answer! };
@@ -99,7 +101,7 @@ describe("sign-in to a remote MCP server", () => {
     const { backend, answer } = backendWith([server({})]);
     const take = vi.fn((address: string) => address === "http://127.0.0.1:50000/callback?code=1&state=1");
     const signIn = backend.signIn.getMockImplementation()!;
-    backend.signIn.mockImplementation((id, onPage, signal) => signIn(id, (url) => onPage(url, take), signal));
+    backend.signIn.mockImplementation((server, onPage, signal) => signIn(server, (url) => onPage(url, take), signal));
     render(<McpServersPage backend={backend} />);
     fireEvent.click(await button("Sign In…"));
     const field = await screen.findByRole("textbox", { name: "Address of the page" });

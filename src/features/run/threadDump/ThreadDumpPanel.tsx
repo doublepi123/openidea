@@ -7,8 +7,9 @@ import { tx } from "@/platform/i18n";
 import { ipcPath } from "@/platform/paths";
 import { useProject } from "@/platform/project";
 import { isRemoteWindow } from "@/platform/remote";
-import { Icon, IconButton, List, SearchField, SplitGroup, SplitHandle, SplitPanel, T, Toolbar } from "@/ui";
+import { Icon, IconButton, List, SearchField, SplitGroup, SplitHandle, SplitPanel, T } from "@/ui";
 import { notifications } from "@/workbench/contributions";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import { ConsoleModel } from "../console";
 import { ConsoleView } from "../ConsoleView";
 import { updateThreadDump } from "../stackTrace";
@@ -154,7 +155,7 @@ export function ThreadDumpPanel({ tab }: { tab: ThreadDumpTab }) {
     <div className={styles.root}>
       <DeadlockBanner dump={dump} onSelect={selectNamed} />
       <div className={styles.body}>
-        <Toolbar className={runStyles.toolbar} orientation="vertical" aria-label="Thread dump actions">
+        <ToolWindowRail className={runStyles.toolbar} aria-label="Thread dump actions">
           <div className={runStyles.toolbarGroup}>
             {tab.source && (
               <IconButton
@@ -168,7 +169,7 @@ export function ThreadDumpPanel({ tab }: { tab: ThreadDumpTab }) {
             {/* Like Save Heap Dump As…: local windows only. */}
             {!isRemoteWindow() && <IconButton icon="export" title="Save As…" onClick={() => void saveDump(tab)} />}
           </div>
-        </Toolbar>
+        </ToolWindowRail>
         <SplitGroup
           orientation="horizontal"
           storageKey="openidea.run.threadDump.split"

@@ -6,7 +6,8 @@ import { useEffect } from "react";
 import { useVcs } from "@/features/vcs/store";
 import { executeAction } from "@/platform/actions";
 import { tx } from "@/platform/i18n";
-import { Button, IconButton, SplitGroup, SplitHandle, SplitPanel, T, Toolbar, Tree } from "@/ui";
+import { Button, IconButton, SplitGroup, SplitHandle, SplitPanel, T, Tree } from "@/ui";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import { LogPane } from "@/ui/LogPane";
 import { STATUS_ICON } from "../details/model";
 import { refreshConnection, useGhRepository } from "../data/repository";
@@ -116,7 +117,7 @@ export function ActionsToolWindow() {
   const roots: Node[] = state.runs.map((r) => ({ kind: "run", run: r }));
   return (
     <div className={styles.view}>
-      <Toolbar aria-label="GitHub Actions" orientation="vertical" className={styles.toolbar}>
+      <ToolWindowRail aria-label="GitHub Actions" className={styles.toolbar}>
         <IconButton icon="refresh" size="small" action="github.actions.refresh" disabled={state.loading} />
         <IconButton
           icon="branch"
@@ -135,7 +136,7 @@ export function ActionsToolWindow() {
         <IconButton icon="rerun" size="small" action="github.actions.rerunAllJobs" disabled={!run || !canRerun(run)} />
         <IconButton icon="run" size="small" action="github.actions.rerunJob" disabled={!job || !canRerun(job)} />
         <IconButton icon="external-link" size="small" action="github.actions.openInBrowser" disabled={!run} />
-      </Toolbar>
+      </ToolWindowRail>
       <SplitGroup orientation="horizontal" storageKey="openidea.github.actions.split" className={styles.split}>
         <SplitPanel id="runs" defaultSize="45%" minSize="20%" className={styles.runs}>
           {state.error && <div className={styles.error}>{state.error}</div>}

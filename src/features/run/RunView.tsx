@@ -73,6 +73,7 @@ import { canHotReload, hotReload, hotRestart, supportsHotReload } from "./flutte
 import { configIcon, configLabel } from "./configs";
 import { agentName } from "./agentConfig";
 import { archivedAgentSessions, closeAgentArchive } from "./agentRuns";
+import toolbarStyles from "@/ui/Toolbar.module.css";
 import styles from "./Run.module.css";
 import { tx } from "@/platform/i18n";
 import type { LogLevel } from "@/ui/logColors";
@@ -85,6 +86,7 @@ import {
   useRunExecutors,
 } from "@/workbench/contributions";
 import { ContributedToolbar } from "@/workbench/ContributedToolbar";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import { TomcatSessionPanel } from "./TomcatSessionPanel";
 
 const TEST_SPLIT_DEFAULTS = {
@@ -378,11 +380,10 @@ function DefaultSessionPanel({ session, showLifecycle = true }: { session: RunSe
 
   return (
     <div className={clsx(styles.session, showLifecycle && styles.topToolbarSession)}>
-      <div
-        className={styles.toolbar}
-        role="toolbar"
-        aria-orientation={showLifecycle ? "horizontal" : "vertical"}
-        aria-label={tx("Run actions")}
+      <ToolWindowRail
+        className={clsx(styles.toolbar, toolbarStyles.toolWindowRailTight)}
+        orientation={showLifecycle ? "horizontal" : "vertical"}
+        aria-label="Run actions"
       >
         {showLifecycle && (
           <div className={styles.toolbarGroup}>
@@ -566,7 +567,7 @@ function DefaultSessionPanel({ session, showLifecycle = true }: { session: RunSe
             />
           )}
         </div>
-      </div>
+      </ToolWindowRail>
       <div ref={body} className={styles.sessionBody}>
         {rt.tests ? (
           <SplitGroup

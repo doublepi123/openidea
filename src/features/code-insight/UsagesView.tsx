@@ -13,6 +13,7 @@ import { formatBinding, shortcutLabel } from "@/platform/keymap";
 import { basename, relativeDir, useProject } from "@/platform/project";
 import { useEffectiveRoots } from "@/platform/projectRoots";
 import { useOccurrenceNavigator } from "@/workbench/contributions";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import {
   EmptyState,
   Icon,
@@ -295,7 +296,7 @@ export function UsagesView() {
 
   return (
     <div className={styles.view}>
-      <div className={styles.toolbar} role="toolbar" aria-orientation="vertical" aria-label={tx("Usages actions")}>
+      <ToolWindowRail className={styles.toolbar} aria-label="Usages actions">
         <IconButton
           icon="refresh"
           title={tx("Rerun Find Usages")}
@@ -335,7 +336,7 @@ export function UsagesView() {
           iconSize={16}
           disabled={search.loading || files.every(isExcluded)}
         />
-      </div>
+      </ToolWindowRail>
       <div className={styles.body} onKeyDown={onKeyDown}>
         {!search.error && search.rerun !== null && (
           <div className={styles.summary}>

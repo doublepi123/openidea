@@ -12,7 +12,8 @@
   composes: toolWindowRail from "../../ui/Toolbar.module.css";
 }
 .toolbarSep {
-  width: 16px;
+  flex: none;
+  width: var(--toolbar-separator-size, 16px);
   height: 1px;
   margin: 3px 0;
   background: var(--border);

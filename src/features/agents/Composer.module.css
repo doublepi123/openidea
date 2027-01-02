@@ -151,10 +151,14 @@
 .field :global(.cm-line) {
   padding: 0;
 }
-/* A wide card (a ``` block) takes the text's width, its code scrolling inside, rather than
-   widening the text past the box. */
+/* Always the box's width, with the scrollbar over the right padding. If the scrollbar took its width
+   from the text, text that only just fits would wrap when it shows and unwrap when it hides, and
+   the height would follow, over and over.
+   It also keeps a wide card (a ``` block) at the text's width, its code scrolling inside, rather
+   than widening the text past the box. */
 .field :global(.cm-content) {
-  min-width: 0;
+  min-width: 100cqw;
+  max-width: 100cqw;
 }
 .field :global(.cm-placeholder) {
   color: var(--fg-faint);

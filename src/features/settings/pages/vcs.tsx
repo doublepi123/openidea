@@ -648,10 +648,18 @@ function GitCredentialsRow() {
 }
 
 /**
- * What the user answered when a dev container asked for the Git logins, to change or to be asked again.
+ * What the user answered when a dev container asked for the Git logins or SSH keys, to change or to be asked again.
  * As it is now and saved at once, one answer at a time: questions are answered while the dialog is open.
  */
-function ContainerLoginsRow() {
+function ContainerAnswersRow({
+  label,
+  setting,
+  save,
+}: {
+  label: string;
+  setting: "containerLogins" | "containerKeys";
+  save: typeof commands.gitLoginSet;
+}) {
   const [answers, setAnswers] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string>();
   useEffect(() => {
@@ -659,24 +667,24 @@ function ContainerLoginsRow() {
     const load = () => {
       const read = ++latest;
       void localGlobalSettings().then(
-        (s) => read === latest && setAnswers(s.vcs?.git?.containerLogins ?? {}),
+        (s) => read === latest && setAnswers(s.vcs?.git?.[setting] ?? {}),
         () => {},
       );
     };
     load();
     return onIdeEvent("settingsChanged", load);
-  }, []);
+  }, [setting]);
   const projects = Object.entries(answers);
   if (projects.length === 0) return null;
   const answer = (project: string, allow: boolean | null) =>
-    void call(commands.gitLoginSet(project, allow)).then(
+    void call(save(project, allow)).then(
       () => setError(undefined),
       (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
     );
   return (
-    <Row label="Dev containers that asked for Git logins" stacked>
+    <Row label={label} stacked>
       <div className={styles.tableBox}>
-        <table className={styles.table} aria-label={tx("Dev containers that asked for Git logins")}>
+        <table className={styles.table} aria-label={tx(label)}>
           <tbody>
             {projects.map(([project, allowed]) => (
               <tr key={project}>
@@ -1637,13 +1645,13 @@ export const VCS_PAGES: PageSpec[] = [
           },
           {
             kind: "custom",
-            label: "Let dev containers use my Git logins, name and email",
+            label: "Let dev containers use my Git logins, SSH keys, name and email",
             component: () => (
               <BoundToggle
                 k="vcs.git.shareWithContainers"
                 scope="global"
-                label="Let dev containers use my Git logins, name and email"
-                hint="The container keeps no login. OpenIDEA asks once per project."
+                label="Let dev containers use my Git logins, SSH keys, name and email"
+                hint="The container keeps no login or key. OpenIDEA asks once per project for logins, and once for keys."
               />
             ),
           },
@@ -1651,7 +1659,25 @@ export const VCS_PAGES: PageSpec[] = [
             kind: "custom",
             label: "Dev containers that asked for Git logins",
             keywords: ["Allow", "Don't Allow", "credentials"],
-            component: ContainerLoginsRow,
+            component: () => (
+              <ContainerAnswersRow
+                label="Dev containers that asked for Git logins"
+                setting="containerLogins"
+                save={commands.gitLoginSet}
+              />
+            ),
+          },
+          {
+            kind: "custom",
+            label: "Dev containers that asked for SSH keys",
+            keywords: ["Allow", "Don't Allow", "agent", "ssh-agent"],
+            component: () => (
+              <ContainerAnswersRow
+                label="Dev containers that asked for SSH keys"
+                setting="containerKeys"
+                save={commands.sshKeysSet}
+              />
+            ),
           },
         ],
       },

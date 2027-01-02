@@ -5,7 +5,7 @@
 
 import { FontPicker } from "../../components/FontPicker";
 import { useSettingFocus } from "../../components/settingFocus";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Checkbox, type SelectOption, SplitGroup, SplitHandle, SplitPanel, T } from "@/ui";
 import { measuredFontHeight, monoFontFamily, wholePixelLetterSpacing } from "@/platform/fonts";
 import { NumberInput, Row, SearchLabel, Select } from "../../components/Form";
@@ -251,16 +251,27 @@ function Preview() {
   const [size] = useSetting<number>("editor.fontSize");
   const [line] = useSetting<number>("editor.lineHeight");
   const [ligatures] = useSetting<boolean>("editor.ligatures");
+  const [disableItalics] = useSetting<boolean>("editor.disableItalics");
   const [weight] = useSetting<number>("editor.fontWeight");
   const [boldWeight] = useSetting<number>("editor.boldFontWeight");
   const [wholePixelWidth] = useSetting<boolean>("editor.wholePixelWidth");
   const [text, setText] = useState(SAMPLE);
   const fam = monoFontFamily(family, fallback, "var(--font-mono)");
   const spacing = wholePixelWidth ? wholePixelLetterSpacing(family, fallback, size) : null;
+  const font: CSSProperties = {
+    ...fontWeightVars(weight, boldWeight),
+    fontFamily: fam,
+    fontSize: `${size}px`,
+    ...(spacing !== null && { letterSpacing: `${spacing}px` }),
+    fontVariantLigatures: ligatures ? "normal" : "none",
+  };
   return (
     <>
-      <div className={styles.previewTitle}>
+      <div className={`${styles.previewTitle} ${styles.fontPreviewTitle}`}>
         <T>Preview</T>
+        <span className={styles.fontSample} style={{ ...font, fontStyle: disableItalics ? "normal" : "italic" }}>
+          {tx("// Comment")}
+        </span>
       </div>
       <textarea
         className={styles.previewArea}
@@ -268,14 +279,7 @@ function Preview() {
         spellCheck={false}
         value={text}
         onChange={(e) => setText(e.target.value)}
-        style={{
-          ...fontWeightVars(weight, boldWeight),
-          fontFamily: fam,
-          fontSize: `${size}px`,
-          lineHeight: `${line}px`,
-          ...(spacing !== null && { letterSpacing: `${spacing}px` }),
-          fontVariantLigatures: ligatures ? "normal" : "none",
-        }}
+        style={{ ...font, lineHeight: `${line}px` }}
       />
     </>
   );
@@ -287,6 +291,7 @@ const FONT_SECTIONS: EditorSection[] = [
       { t: "custom", label: "Font", keywords: ["font family", "Show only monospaced fonts"], component: FontRow },
       { t: "custom", label: "Size", keywords: ["Line height"], component: SizeRow },
       { t: "check", key: "editor.ligatures", label: "Enable ligatures" },
+      { t: "check", key: "editor.disableItalics", label: "Disable editor italics" },
       {
         t: "check",
         key: "editor.wholePixelWidth",

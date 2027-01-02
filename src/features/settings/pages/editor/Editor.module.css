@@ -319,6 +319,17 @@
   color: var(--fg-secondary);
   font-size: var(--fs-small);
 }
+.fontPreviewTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.fontSample {
+  font-weight: var(--fw-code);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .previewArea {
   flex: 1;
   font-weight: var(--fw-code);

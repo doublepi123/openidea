@@ -53,7 +53,7 @@ async fn serve(base: PathBuf, request: Request) -> IdeResult<()> {
     })
     .print()?;
     let mut backend = Command::new(&docker);
-    backend.args(server_args(&up, &bin, replace)).kill_on_drop(true);
+    backend.args(server_args(&up, &bin, replace, false)).kill_on_drop(true);
     let mut backend = end_with_this_process(&mut backend).spawn()?;
     // From here on only the backend speaks on the channel.
     let nowhere = File::options().read(true).write(true).open("/dev/null")?;

@@ -67,13 +67,17 @@ pub async fn probe(docker: &Path, up: &Up, version: &str) -> IdeResult<Probe> {
 }
 
 /// The arguments of `docker` that start the server in the container: in the project folder, told
-/// that the folder is trusted and that the CLI already ran the lifecycle commands.
-pub fn server_args(up: &Up, bin: &str, replace: bool) -> Vec<String> {
+/// that the folder is trusted and that the CLI already ran the lifecycle commands. `keys`: the desktop
+/// lends its SSH keys.
+pub fn server_args(up: &Up, bin: &str, replace: bool, keys: bool) -> Vec<String> {
     let mut args: Vec<String> = ["exec", "-i", "-u", &up.user, "-w", &up.folder].map(str::to_owned).into();
     for var in [
         format!("{}={}", crate::trust::TRUSTED_ROOT_ENV, up.folder),
         format!("{}=1", crate::environment::LIFECYCLE_DONE_ENV),
-    ] {
+    ]
+    .into_iter()
+    .chain(keys.then(|| format!("{}=1", crate::ssh_keys::LENT_ENV)))
+    {
         args.extend(["-e".to_owned(), var]);
     }
     args.extend([up.container.clone(), bin.to_owned(), "--attach".to_owned(), up.folder.clone()]);
@@ -141,7 +145,7 @@ mod tests {
     #[test]
     fn the_server_starts_in_the_folder_trusted_and_without_the_lifecycle() {
         let up = Up { container: ID.into(), user: "vscode".into(), folder: "/workspaces/my app".into() };
-        let args = server_args(&up, "/home/vscode/.openidea/server/1/ab/openidea-server", false);
+        let args = server_args(&up, "/home/vscode/.openidea/server/1/ab/openidea-server", false, true);
         assert_eq!(
             args,
             [
@@ -155,6 +159,8 @@ mod tests {
                 "OPENIDEA_TRUSTED_ROOT=/workspaces/my app",
                 "-e",
                 "OPENIDEA_LIFECYCLE_DONE=1",
+                "-e",
+                "OPENIDEA_SSH_KEYS=1",
                 ID,
                 "/home/vscode/.openidea/server/1/ab/openidea-server",
                 "--attach",

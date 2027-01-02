@@ -191,6 +191,11 @@ fn identity_agent(value: Option<&str>, expand_path: impl Fn(&str) -> PathBuf) ->
     Agent::Socket(expand_path(value))
 }
 
+/// The socket (or Windows pipe) of the agent for a host the configuration doesn't name.
+pub(crate) fn agent_socket(config: Option<&Path>) -> Option<PathBuf> {
+    config_hop(config, "localhost", None, None).0.agent.socket()
+}
+
 /// `StrictHostKeyChecking`: what happens to a host key missing from `known_hosts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HostKeyPolicy {
@@ -934,6 +939,9 @@ mod tests {
         assert_eq!(agent("unset"), [Agent::Off]);
         assert_eq!(agent("env"), [Agent::Default]);
         assert_eq!(Agent::Off.socket(), None);
+        assert_eq!(agent_socket(Some(&config)), Agent::Default.socket());
+        std::fs::write(&config, "Host vault\n  IdentityAgent none\n\nHost *\n  IdentityAgent ~/vault.sock\n").unwrap();
+        assert_eq!(agent_socket(Some(&config)), Some(home.join("vault.sock")));
     }
 
     #[test]

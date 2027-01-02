@@ -88,9 +88,10 @@ const USER_ONLY: &[&[&str]] = &[
     &["debugger", "allowExternalLinks"],
     &["debugger", "builtInServerEnabled"],
     &["general", "blockBackgroundRequests"],
-    // Which dev containers may use this computer's Git logins.
+    // Which dev containers may use this computer's Git logins and SSH keys.
     &["vcs", "git", "shareWithContainers"],
     &["vcs", "git", "containerLogins"],
+    &["vcs", "git", "containerKeys"],
     &["agentSecurity", "allowedCommands"],
     &["agents", "defaults"],
     &["agents", "customModels"],
@@ -1765,6 +1766,23 @@ mod tests {
         assert_eq!(store.reload().agents.mcp_registry_url, "https://mcp.example.com");
         store.set(SettingsScope::Global, key, json!("")).unwrap();
         assert!(store.reload().agents.mcp_registry_url.is_empty());
+    }
+
+    #[test]
+    fn disable_editor_italics_defaults_off_and_survives_restart() {
+        let config = tempfile::tempdir().unwrap();
+        std::fs::write(config.path().join("settings.toml"), "[editor]\nligatures = true\n").unwrap();
+        let store = SettingsStore::load(config.path(), None);
+        let old = json!(store.effective().editor);
+        assert_eq!(old["ligatures"], true);
+        assert_eq!(old["disableItalics"], false);
+
+        for disabled in [true, false] {
+            store.set(SettingsScope::Global, "editor.disableItalics", json!(disabled)).unwrap();
+            let editor = json!(SettingsStore::load(config.path(), None).effective().editor);
+            assert_eq!(editor["disableItalics"], disabled);
+            assert_eq!(editor["ligatures"], true);
+        }
     }
 
     #[test]

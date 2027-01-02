@@ -7,6 +7,7 @@ import { tx } from "@/platform/i18n";
 import { call, commands } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
 import { HighlightedText, Icon, IconButton, Menu, Tree, type MenuItem } from "@/ui";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import { useRowHeight } from "@/ui/density";
 import { deleteShortcut, isDeleteStroke } from "./deleteKey";
 import { confirmDialog } from "./dialogs";
@@ -352,7 +353,7 @@ export function WorktreesPanel({ className, listClassName }: { className?: strin
           void remove();
         }}
       >
-        <div className={layout.toolbar} role="toolbar" aria-label={tx("Worktrees")} aria-orientation="vertical">
+        <ToolWindowRail className={layout.toolbar} aria-label="Worktrees">
           <IconButton
             icon="refresh"
             title="Refresh"
@@ -406,7 +407,7 @@ export function WorktreesPanel({ className, listClassName }: { className?: strin
             disabled={busy || !prunable.length}
             onClick={() => void prune()}
           />
-        </div>
+        </ToolWindowRail>
         <Tree<WorktreeNode>
           // A new set of repositories starts with every section expanded.
           key={tree.map((n) => n.key).join("|")}

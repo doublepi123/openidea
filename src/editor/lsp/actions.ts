@@ -5,6 +5,7 @@ import type { EditorView } from "@codemirror/view";
 import { executeAction, registerActions, type Action } from "@/platform/actions";
 import {
   activeEditor,
+  appliesInDiff,
   attachDocument,
   editorsFor,
   focusedCellEditor,
@@ -472,8 +473,9 @@ const overloadAction = (id: string, title: string, dir: 1 | -1) => {
   );
 };
 
-export function registerLspActions(): () => void {
-  return registerActions([
+/** `scope`: as in `registerEditorActions`. */
+export function registerLspActions(scope: "all" | "diff" = "all"): () => void {
+  const actions: Action[] = [
     alsoInDiff(
       editorAction("code.completion", "Basic", "Code Completion", (v) => basicCompletion(v), {
         icon: "list",
@@ -761,5 +763,6 @@ export function registerLspActions(): () => void {
         if (view && a.text) showHint(view, a.text, { tone: a.tone, data: a.data });
       },
     },
-  ]);
+  ];
+  return registerActions(scope === "diff" ? actions.filter(appliesInDiff) : actions);
 }

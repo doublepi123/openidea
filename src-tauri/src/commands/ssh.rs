@@ -45,8 +45,19 @@ pub fn git_credential_forget(_state: State<'_, AppState>, key: String) {
 #[tauri::command]
 #[specta::specta]
 pub fn git_login_set(state: State<'_, AppState>, project: String, allow: Option<bool>) -> IdeResult<()> {
-    let key = ide_host::git_logins::ANSWERS;
-    state.global_settings.set_map_entry(ide_workspace::SettingsScope::Global, key, &project, allow.into())?;
+    set_answer(&state, ide_host::git_logins::ANSWERS, &project, allow)
+}
+
+/// The same for the keys of the SSH agent.
+#[desktop_command(trust = always)]
+#[tauri::command]
+#[specta::specta]
+pub fn ssh_keys_set(state: State<'_, AppState>, project: String, allow: Option<bool>) -> IdeResult<()> {
+    set_answer(&state, ide_host::ssh_keys::ANSWERS, &project, allow)
+}
+
+pub(crate) fn set_answer(state: &AppState, key: &str, project: &str, allow: Option<bool>) -> IdeResult<()> {
+    state.global_settings.set_map_entry(ide_workspace::SettingsScope::Global, key, project, allow.into())?;
     state.sink.emit(IdeEvent::SettingsChanged { key: key.into() });
     Ok(())
 }
@@ -85,5 +96,6 @@ ide_command::desktop_domain!(
     git_credentials,
     git_login_set,
     ssh_askpass_answer,
+    ssh_keys_set,
     ssh_open_terminal
 );

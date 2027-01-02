@@ -330,6 +330,17 @@ pub struct RunStartOptions {
     pub output_mode: Option<OutputMode>,
 }
 
+/// Per-call options for [`host::attach_debugger`](crate::host::attach_debugger) (API 1.28).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunAttachOptions {
+    /// How long the debugger keeps trying to connect while the process starts (1 s to 60 s;
+    /// `None`: the debugger's default, 15 to 30 s).
+    pub timeout_ms: Option<u32>,
+    /// "java" only: module directory (relative to the project root) whose sources breakpoints map to.
+    pub module: Option<String>,
+}
+
 /// A run configuration with environment, debugger, and default output mode (API 1.18).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

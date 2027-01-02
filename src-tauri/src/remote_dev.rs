@@ -12,6 +12,7 @@ use ide_host::git_logins::{
     GIT_IDENTITY, GIT_LOGIN_DROPPED, GIT_LOGIN_REQUEST, LoginReply, LoginRequest, Logins, Turns,
 };
 use ide_host::rpc::{ChannelMessage, EventMessage, Invoke, RemoteIdlePolicy, ServerInfo};
+use ide_host::ssh_keys::{KeysReply, KeysRequest, Question, Questions, SSH_KEYS_REQUEST};
 use ide_jsonrpc::{Handler, Peer};
 pub(crate) use ide_remote::server_install::{PROBE_MARK, SERVER_BIN, SERVER_DIR, platform};
 use ide_ssh::folders::Folders;
@@ -849,34 +850,68 @@ struct ClientHandler {
     connection: Arc<std::sync::OnceLock<std::sync::Weak<Connection>>>,
     taken_over: Arc<AtomicBool>,
     git_logins: Logins,
+    /// This computer's SSH agent. Finding it may run commands of the user's SSH configuration.
+    ssh_agent: Arc<std::sync::OnceLock<Option<std::path::PathBuf>>>,
+}
+
+/// A question on the screen, until this is dropped.
+struct Shown(AppHandle, u64);
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        crate::commands::ssh::ssh_askpass_answer(self.0.state(), self.1, None, false);
+    }
+}
+
+/// Shows `question` while it is polled, and saves the answer for `project` in the setting `answers`.
+async fn ask_to_lend(app: &AppHandle, window: &str, answers: &str, project: &str, question: String) -> IdeResult<()> {
+    let state = app.state::<AppState>();
+    let Some(askpass) = state.askpass.as_ref() else { return Ok(()) };
+    let (id, answer) = askpass.ask(question.clone());
+    let _shown = Shown(app.clone(), id);
+    // In the container's own window: the focused one may be another project's, or closing.
+    let window = TauriSink { app: app.clone(), window: Some(window.to_owned()) };
+    let kind = ide_core::event::AskpassKind::Allow;
+    window.emit(ide_core::IdeEvent::Askpass { id, prompt: question, kind, remember: false });
+    let Ok((Some(answer), _)) = answer.await else { return Ok(()) };
+    crate::commands::ssh::set_answer(&state, answers, project, Some(answer == "yes"))
 }
 
 impl ClientHandler {
-    /// A Git login for the dev container this window opened, and for no other remote project.
-    fn git_login(&self, request: &LoginRequest) -> LoginReply {
+    /// The project of the dev container this window opened. No other remote project gets a login or key.
+    fn lends_to(&self) -> Result<String, String> {
         let connection = self.connection.get().and_then(std::sync::Weak::upgrade);
-        let Some(RemoteTarget::DevContainer { folder, .. }) = connection.map(|c| c.target.clone()) else {
-            return Err(String::new());
-        };
-        let state = self.app.state::<AppState>();
-        let mut shown = None;
-        let ask = async |question: String| {
-            let Some(askpass) = state.askpass.as_ref() else { return Ok(()) };
-            let (id, answer) = askpass.ask(question.clone());
-            shown = Some(id);
-            // In the container's own window: the focused one may be another project's, or closing.
-            let window = TauriSink { app: self.app.clone(), window: Some(self.window.clone()) };
-            let kind = ide_core::event::AskpassKind::Allow;
-            window.emit(ide_core::IdeEvent::Askpass { id, prompt: question, kind, remember: false });
-            let Ok((Some(answer), _)) = answer.await else { return Ok(()) };
-            crate::commands::ssh::git_login_set(self.app.state(), folder.clone(), Some(answer == "yes"))
-        };
-        let reply = self.git_logins.answer(request, &folder, &state.global_settings, &state.data_dir, ask);
-        let reply = tauri::async_runtime::block_on(reply);
-        if let Some(id) = shown {
-            crate::commands::ssh::ssh_askpass_answer(self.app.state(), id, None, false);
+        match connection.map(|c| c.target.clone()) {
+            Some(RemoteTarget::DevContainer { folder, .. }) => Ok(folder),
+            _ => Err(String::new()),
         }
-        reply
+    }
+
+    fn git_login(&self, request: &LoginRequest) -> LoginReply {
+        let (project, state) = (self.lends_to()?, self.app.state::<AppState>());
+        let ask = async |question| {
+            ask_to_lend(&self.app, &self.window, ide_host::git_logins::ANSWERS, &project, question).await
+        };
+        let reply = self.git_logins.answer(request, &project, &state.global_settings, &state.data_dir, ask);
+        tauri::async_runtime::block_on(reply)
+    }
+
+    fn ssh_keys(&self, request: &KeysRequest) -> KeysReply {
+        let (project, state) = (self.lends_to()?, self.app.state::<AppState>());
+        let (agent, app) = (self.ssh_agent.clone(), self.app.clone());
+        let agent = move || agent.get_or_init(|| app.state::<AppState>().host.ssh.agent_socket()).clone();
+        if let Some(question) = Question::due(request, &project, &state.global_settings, &KEY_QUESTIONS) {
+            let (app, window, project) = (self.app.clone(), self.window.clone(), project.clone());
+            let (closed, agent) = (self.git_logins.closed.clone(), agent.clone());
+            // Nobody waits for it.
+            tauri::async_runtime::spawn_blocking(move || {
+                let state = app.state::<AppState>();
+                let show =
+                    async |question| ask_to_lend(&app, &window, ide_host::ssh_keys::ANSWERS, &project, question).await;
+                tauri::async_runtime::block_on(question.ask(&closed, &state.global_settings, agent(), show));
+            });
+        }
+        tauri::async_runtime::block_on(self.git_logins.use_keys(request, &project, &state.global_settings, agent))
     }
 
     /// The server's windows are this window, and the phones' windows on its project, which it
@@ -1002,7 +1037,7 @@ impl Handler for ClientHandler {
             }
             // A remote plugin's request header needs a secret from this machine's keychain.
             SECRET_REQUEST | SECRET_WRITE | AUTH_REQUEST | HOST_SECRET_REQUEST | HOST_SECRET_WRITE
-            | GIT_LOGIN_REQUEST
+            | GIT_LOGIN_REQUEST | SSH_KEYS_REQUEST
                 if !self.trusted() =>
             {
                 Err((ide_jsonrpc::codes::INVALID_REQUEST, "Project is in Restricted Mode".into()))
@@ -1039,6 +1074,11 @@ impl Handler for ClientHandler {
                 let request =
                     serde_json::from_value(params).map_err(|e| (ide_jsonrpc::codes::INVALID_PARAMS, e.to_string()))?;
                 Ok(serde_json::to_value(self.git_login(&request)).unwrap_or(Value::Null))
+            }
+            SSH_KEYS_REQUEST => {
+                let request =
+                    serde_json::from_value(params).map_err(|e| (ide_jsonrpc::codes::INVALID_PARAMS, e.to_string()))?;
+                Ok(serde_json::to_value(self.ssh_keys(&request)).unwrap_or(Value::Null))
             }
             AUTH_REQUEST => {
                 let request: AuthRequest =
@@ -1559,6 +1599,7 @@ async fn connect(
         connection: connection_slot.clone(),
         taken_over: taken_over.clone(),
         git_logins: Logins::new(GIT_TURNS.clone()),
+        ssh_agent: Arc::default(),
     });
     let tail = crate::remote_wsl::Tail::default();
     let mut ports = Vec::new();
@@ -2437,6 +2478,8 @@ async fn forward_web_url(c: &Connection, url: &str) -> IdeResult<String> {
 
 /// Whose turn it is in each project, whichever window asks.
 static GIT_TURNS: std::sync::LazyLock<Turns> = std::sync::LazyLock::new(Default::default);
+/// The questions for SSH keys, whichever window shows them.
+static KEY_QUESTIONS: std::sync::LazyLock<Questions> = std::sync::LazyLock::new(Default::default);
 
 /// Gives the container this computer's Git name and email, for what it doesn't say itself.
 async fn lend_git_identity(peer: &Peer, folder: &str) -> Result<(), String> {

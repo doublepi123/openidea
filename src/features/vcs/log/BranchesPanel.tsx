@@ -5,6 +5,7 @@ import { setContext } from "@/platform/context";
 import { tx } from "@/platform/i18n";
 import { hasPrimaryModifier } from "@/platform/keymap";
 import { IconButton, SearchField, T, Tree, copyText, showContextMenu, type MenuItem } from "@/ui";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import {
   useCallback,
   useContext,
@@ -612,7 +613,7 @@ export function BranchesPanel() {
   };
   return (
     <div className={styles.branches} onKeyDownCapture={onKeyDownCapture}>
-      <div className={styles.branchesTools} role="toolbar" aria-orientation="vertical" aria-label={tx("Branches")}>
+      <ToolWindowRail className={styles.branchesTools} aria-label="Branches">
         <IconButton icon="chevron-left" title="Hide Branches" size="small" action="vcs.log.showBranches" />
         {!readOnly && (
           <>
@@ -691,7 +692,7 @@ export function BranchesPanel() {
         />
         <IconButton icon="expand-all" title="Expand All" size="small" onClick={expandAll} />
         <IconButton icon="collapse-all" title="Collapse All" size="small" onClick={collapseAll} />
-      </div>
+      </ToolWindowRail>
       <div
         className={styles.branchesMain}
         onFocusCapture={(event) => setContext("vcsLogBranchesFocus", event.target.matches('[role="tree"]'))}

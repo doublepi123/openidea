@@ -259,10 +259,12 @@ pub struct GitSettings {
     /// Scan the working tree with `git status` (for file systems whose metadata only
     /// the system git reads correctly) instead of in process.
     pub cli_status: bool,
-    /// Dev containers may ask this computer for Git logins, name and email. The desktop's own setting.
+    /// Dev containers may ask this computer for Git logins, SSH keys, name and email. The desktop's own setting.
     pub share_with_containers: bool,
     /// Project folder → whether its dev container may use this computer's Git logins, as the user answered.
     pub container_logins: std::collections::BTreeMap<String, bool>,
+    /// The same for the keys of this computer's SSH agent.
+    pub container_keys: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for GitSettings {
@@ -301,6 +303,7 @@ impl Default for GitSettings {
             cli_status: false,
             share_with_containers: true,
             container_logins: Default::default(),
+            container_keys: Default::default(),
         }
     }
 }

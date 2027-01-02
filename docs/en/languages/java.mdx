@@ -88,6 +88,10 @@ G1 with a periodic collection hands memory back to the system once an import or 
 
 **Share JDT LS across builds** runs one jdtls for all linked builds inside a local project window, instead of one per build. Separate project windows still use separate processes. Maven builds without a common parent that depend on each other, in the version they have in the project, share one without the setting, so navigation and breakpoints reach the source instead of the jar.
 
+java-analyzer needs no such setting. Maven and Gradle builds that OpenIDEA finds or that you link inside a project window share one java-analyzer when there is more than one of them, so navigation from one build to another opens its source. With java-analyzer 0.3.35 or later and **Project JDK** on **Auto**, builds that don't depend on each other are each analyzed, run and debugged on their own JDK. Builds that depend on each other use the JDK for the highest Java version among them.
+
+The shared server loads all these builds even when you work on one, which takes more memory. To leave a build out, choose **Unlink Maven Projects** or **Unlink Gradle Project** in its tool window, or right-click its folder in the Project tool window and choose **Mark Directory as › Excluded**.
+
 The jdtls workspace is kept in the IDE's data directory (`lsp/jdtls/`), not in your project. jdtls writes no `.project`, `.classpath` or `.settings` files into the project. See [Data directories and logs](/en/reference/data-directories).
 
 ### Lombok

@@ -1,6 +1,7 @@
 /**
  * Credential prompts of `ssh` / `git` child processes (backend askpass), shown
- * one at a time; prompts arriving meanwhile wait in order.
+ * one at a time; prompts arriving meanwhile wait in order. Nobody waits for the
+ * answer about a dev container's SSH keys, so that one comes after the others.
  */
 import { create } from "zustand";
 import { commands, type AskpassKind } from "@/platform/ipc";
@@ -15,8 +16,14 @@ export interface AskpassPrompt {
 
 export const useAskpass = create<{ queue: AskpassPrompt[] }>(() => ({ queue: [] }));
 
+const nobodyWaits = (p: AskpassPrompt) => p.kind === "allow" && p.prompt.includes(" to use your SSH keys? ");
+
 export function enqueueAskpass(p: AskpassPrompt) {
-  useAskpass.setState((s) => (s.queue.some((q) => q.id === p.id) ? s : { queue: [...s.queue, p] }));
+  useAskpass.setState((s) =>
+    s.queue.some((q) => q.id === p.id)
+      ? s
+      : { queue: [...s.queue, p].sort((a, b) => Number(nobodyWaits(a)) - Number(nobodyWaits(b))) },
+  );
 }
 
 /** Drops prompt `id` (answered in another window, or the process gave up). */

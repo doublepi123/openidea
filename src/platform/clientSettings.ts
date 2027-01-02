@@ -31,6 +31,7 @@ export const CLIENT_SETTINGS_KEYS = [
   "editor.fontSize",
   "editor.lineHeight",
   "editor.ligatures",
+  "editor.disableItalics",
   "editor.onlyMonospacedFonts",
   "editor.fallbackFont",
   "editor.fontWeight",

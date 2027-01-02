@@ -9,13 +9,13 @@
   background: none;
 }
 .toolbar {
-  composes: toolWindowRail from "../../ui/Toolbar.module.css";
+  composes: toolWindowRailTight from "../../ui/Toolbar.module.css";
 }
 .toolbarSep {
   flex: none;
-  width: 16px;
+  width: var(--toolbar-separator-size, 16px);
   height: 1px;
-  margin: 3px 0;
+  margin: var(--toolbar-separator-margin, 3px) 0;
   background: var(--border);
 }
 .summary {

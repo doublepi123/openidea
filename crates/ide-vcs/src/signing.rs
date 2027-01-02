@@ -74,6 +74,8 @@ impl Repo {
         self.require_editable()?;
         let mut cmd = Command::new("ssh-add");
         cmd.current_dir(self.root()).arg("-L");
+        // In a dev container, this list is no reason to ask for the keys.
+        cmd.env(ide_core::process::ASKPASS_SILENT_ENV, "1");
         ide_core::process::prepare(&mut cmd);
         // ssh-add exits 1 without identities and 2 without an agent; both just mean no agent keys.
         let agent = cli::capture_command(cmd, None, cancel, 1 << 20, "ssh-add")

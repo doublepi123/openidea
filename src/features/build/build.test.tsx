@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { executeAction, getAction, isActionEnabled, registerActions } from "@/platform/actions";
 import { clearContext, getContext, setContext } from "@/platform/context";
 import { bindingsFor, installKeyboardDispatcher } from "@/platform/keymap";
-import { IpcError, type BuildEvent, type BuildMessage, type BuildResult } from "@/platform/ipc";
+import { commands, IpcError, type BuildEvent, type BuildMessage, type BuildResult } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
 import {
   menuGroupItems,
@@ -413,7 +413,13 @@ describe("build feature", () => {
   });
 
   describe("a build that would change the Unreal Engine", () => {
-    const changes = { deletes: true, count: 7620, files: ["D:\\UE\\UnrealEditor.exe"], editor: true };
+    const changes = {
+      deletes: true,
+      count: 7620,
+      files: ["D:\\UE\\UnrealEditor.exe"],
+      editor: true,
+      firstBuild: false,
+    };
     const stopped = { ...result([], false), system: "unreal" as const, engineChanges: changes };
     const calls = () => fake.calls.map((c) => [c.kind, !!c.allowEngineChanges]);
 
@@ -445,6 +451,33 @@ describe("build feature", () => {
         ["rebuild", true],
       ]);
       expect(getContext()["build.lastStatus"]).toBe("success");
+    });
+
+    it("asks before the first build of the engine for a target", async () => {
+      vi.mocked(confirm).mockResolvedValueOnce(false);
+      const done = startBuild("build");
+      await act(async () => {});
+      const first = { deletes: false, count: 0, files: [], editor: false, firstBuild: true };
+      fake.resolve({ ...stopped, engineChanges: first });
+      await act(() => done);
+      const asked = vi.mocked(confirm).mock.lastCall![0];
+      expect(asked).toMatchObject({ title: "Build the Engine Too?", ok: "Build", focusCancel: true });
+      expect(asked.message).toContain("a large part of the Unreal Engine");
+      expect(calls()).toEqual([["build", false]]);
+    });
+
+    it("refreshes the compile database only in an Unreal Engine project, and says why it can't", async () => {
+      const refresh = vi.spyOn(commands, "unrealRefreshCompileDatabase");
+      refresh.mockResolvedValueOnce({ status: "ok", data: null });
+      refresh.mockResolvedValueOnce({ status: "error", error: { kind: "unavailable", message: "no engine" } as never });
+      expect(isActionEnabled(getAction("build.refreshUnrealDatabase")!)).toBe(false);
+      useProject.setState({ project: { root: "/p", name: "demo", unreal: {} } as never });
+      await executeAction("build.refreshUnrealDatabase");
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+      expect(notes).toEqual([]);
+      await executeAction("build.refreshUnrealDatabase");
+      await vi.waitFor(() => expect(notes).toMatchObject([{ level: "error", body: "no engine" }]));
+      refresh.mockRestore();
     });
 
     it("cleans only an Unreal Engine project, asking the same way", async () => {

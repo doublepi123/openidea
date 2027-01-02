@@ -29,7 +29,7 @@ test("keeps the file count visible beside a long directory in the TODO pane", as
   const rail = (await toolbar.boundingBox())!;
   for (const [index, button] of buttons.entries()) {
     expect(Math.abs(button.centerX - (rail.x + rail.width / 2))).toBeLessThanOrEqual(1);
-    if (index > 0) expect(button.centerY - buttons[index - 1]!.centerY).toBe(22);
+    if (index > 0) expect(button.centerY - buttons[index - 1]!.centerY).toBe(26);
   }
   const tree = pane.getByRole("tree", { name: "TODO items" });
   const fileName = tree.getByText("orders.ts", { exact: true });

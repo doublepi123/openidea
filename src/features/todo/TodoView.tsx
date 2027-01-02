@@ -31,7 +31,6 @@ import {
   SplitPanel,
   Spinner,
   Tabs,
-  Toolbar,
   Tree,
   fileIconName,
   type MenuItem,
@@ -52,6 +51,7 @@ import {
 import { setTodoFilterSelection, useTodoFilterSelection } from "@/platform/todoFilterSelection";
 import { editTodoFiltersItem, todoFilterChoices } from "@/workbench/todoFilterMenu";
 import { type TodoReview, type TodoReviewFile, type TodoReviewSkippedFile } from "@/workbench/todoReview";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import { scanProject, scanScope, useTodos } from "./store";
 import toolbarStyles from "@/ui/Toolbar.module.css";
 import styles from "./TodoView.module.css";
@@ -300,7 +300,7 @@ function TodoToolbar({ review, groups }: { review: boolean; groups: readonly Tod
     editTodoFiltersItem,
   ];
   return (
-    <Toolbar aria-label="TODO actions" orientation="vertical" className={toolbarStyles.toolWindowRail}>
+    <ToolWindowRail aria-label="TODO actions" className={toolbarStyles.toolWindowRail}>
       <IconButton icon="arrow-up" action="navigate.prevOccurrence" size="small" />
       <IconButton icon="arrow-down" action="navigate.nextOccurrence" size="small" />
       <IconButton icon="expand-all" title="Expand All" size="small" onClick={() => setShownCollapsed(false)} />
@@ -337,7 +337,7 @@ function TodoToolbar({ review, groups }: { review: boolean; groups: readonly Tod
           />
         </>
       )}
-    </Toolbar>
+    </ToolWindowRail>
   );
 }
 

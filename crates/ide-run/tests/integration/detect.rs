@@ -694,6 +694,7 @@ fn go_modules_below_source_trees_and_nested_services_keep_their_own_configs() {
         None,
         &Default::default(),
         &[],
+        &Default::default(),
         &|path| path.ends_with("excluded"),
         &[],
     );
@@ -733,6 +734,7 @@ fn go_commands_belong_to_the_nearest_module_and_respect_exclusions() {
         None,
         &Default::default(),
         &[],
+        &Default::default(),
         &|path| path.ends_with("excluded"),
         &[],
     );
@@ -832,6 +834,22 @@ fn flask_and_fastapi_apps() {
     assert_eq!(flask.env.get("FLASK_DEBUG").map(String::as_str), Some("1"));
     assert_eq!(flask.kind, "flask");
     assert_eq!(flask.debug_adapter.as_deref(), Some("debugpy"));
+}
+
+#[test]
+fn pipfile_only_project_gets_python_configs() {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let dir = project(&[
+        ("Pipfile", "[packages]\nflask = \"*\"\n[dev-packages]\npytest = \"*\"\n"),
+        ("app/__main__.py", ""),
+        ("app.py", "from flask import Flask\n\napp = Flask(__name__)\n"),
+    ]);
+    let c = detect(dir.path());
+    assert_eq!(ids(&c), ["flask:app", "python:module:app", "pytest"]);
+    assert_eq!(cmdline(find(&c, "flask:app")), format!("{python} -m flask run"));
+    assert_eq!(cmdline(find(&c, "python:module:app")), format!("{python} -m app"));
+    assert_eq!(cmdline(find(&c, "pytest")), "pytest");
+    assert!(find(&c, "pytest").is_test);
 }
 
 #[test]

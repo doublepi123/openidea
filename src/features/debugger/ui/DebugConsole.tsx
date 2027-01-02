@@ -35,6 +35,7 @@ import {
 } from "@/ui/consoleRules";
 import { useClearableConsole } from "@/workbench/clearConsole";
 import { useConsoleLinks, useConsoleRules } from "@/workbench/contributions";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import { ConsoleFindBar } from "@/ui/ConsoleFindBar";
 import { AppendedFind, DEFAULT_FIND_OPTIONS, marksByRow, type FindOptions, type FindResult } from "@/ui/consoleFind";
 import {
@@ -640,12 +641,7 @@ export function DebugConsole({ session, interactive = true }: { session: DebugSe
 
   return (
     <div className={styles.consoleArea}>
-      <div
-        className={styles.consoleToolbar}
-        role="toolbar"
-        aria-orientation="vertical"
-        aria-label={tx("Console actions")}
-      >
+      <ToolWindowRail className={styles.consoleToolbar} aria-label="Console actions">
         <IconButton
           icon="search"
           title="Find…"
@@ -661,7 +657,7 @@ export function DebugConsole({ session, interactive = true }: { session: DebugSe
           onClick={() => void setConsoleSoftWrap(!softWrap)}
         />
         <IconButton icon="trash" title="Clear Console" onClick={() => clearConsole(session.id)} />
-      </div>
+      </ToolWindowRail>
       <div className={styles.console}>
         {findOpen && (
           <ConsoleFindBar

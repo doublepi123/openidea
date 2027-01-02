@@ -3,9 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const backend = vi.hoisted(() => ({
   answers: {} as Record<string, boolean>,
+  keys: {} as Record<string, boolean>,
   // Reads answer at once, or when the test lets them.
   read: undefined as Promise<void> | undefined,
   set: vi.fn(async (): Promise<unknown> => ({ status: "ok", data: null })),
+  setKeys: vi.fn(async (): Promise<unknown> => ({ status: "ok", data: null })),
   changed: () => {},
 }));
 vi.mock("@/platform/ipc", async (original) => ({
@@ -14,9 +16,10 @@ vi.mock("@/platform/ipc", async (original) => ({
     settingsGetGlobal: async () => {
       const containerLogins = backend.answers;
       await backend.read;
-      return { vcs: { git: { containerLogins } } };
+      return { vcs: { git: { containerLogins, containerKeys: backend.keys } } };
     },
     gitLoginSet: backend.set,
+    sshKeysSet: backend.setKeys,
   },
   onIdeEvent: (_: string, changed: () => void) => {
     backend.changed = changed;
@@ -34,8 +37,9 @@ const option = (label: string) =>
   VCS_PAGES.flatMap((p) => p.sections ?? [])
     .flatMap((g) => g.options)
     .flatMap((o) => (o.kind === "custom" && o.label === label ? [o.component] : []))[0]!;
-const Switch = option("Let dev containers use my Git logins, name and email");
+const Switch = option("Let dev containers use my Git logins, SSH keys, name and email");
 const Answers = option(LABEL);
+const Keys = option("Dev containers that asked for SSH keys");
 const staged = () =>
   Object.values(useSettingsDialog.getState().staged).map(({ scope, key, value }) => ({ scope, key, value }));
 
@@ -70,6 +74,19 @@ it("changes one answer and leaves the others as they are by now", async () => {
   fireEvent.click(await screen.findByRole("option", { name: "Allow" }));
   expect(backend.set).toHaveBeenLastCalledWith("/work/a", true);
   expect(staged()).toEqual([]);
+});
+
+it("keeps the answers for SSH keys apart from those for Git logins", async () => {
+  backend.keys = { "/work/a": false };
+  render(
+    <PageContext.Provider value={PAGE}>
+      <Keys />
+    </PageContext.Provider>,
+  );
+  expect((await screen.findByLabelText("/work/a")).textContent).toContain("Don't Allow");
+  fireEvent.click(screen.getByRole("button", { name: "Forget" }));
+  expect(backend.setKeys).toHaveBeenCalledExactlyOnceWith("/work/a", null);
+  expect(backend.set).not.toHaveBeenCalled();
 });
 
 it("shows the latest answers when an earlier read ends later", async () => {

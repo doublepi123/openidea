@@ -8,8 +8,9 @@
   --w-toolwindow-toolbar: var(--h-header);
 }
 
-/* A tool window's horizontal toolbar has IDEA's 24px buttons and 20px separators; compact mode and phones keep theirs. */
-:global(:root:not([data-compact], [data-form-factor="phone"])) .toolWindowToolbar {
+/* A tool window's toolbars have IDEA's 24px buttons and 20px separators; compact mode and phones keep theirs. */
+:global(:root:not([data-compact], [data-form-factor="phone"])) .toolWindowToolbar,
+:global(:root:not([data-compact], [data-form-factor="phone"])) .toolWindowRail {
   --size-icon-button-small: 24px;
   --radius-small: var(--radius-toolbar-button);
   --toolbar-separator-size: 20px;
@@ -32,7 +33,9 @@
   padding-inline: var(--space-1);
 }
 
+/* Only 2px below the last button: with more, the branches rail has room for one button less at its default height. */
 .toolWindowRail {
+  position: relative;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -40,16 +43,39 @@
   width: var(--w-toolwindow-toolbar);
   min-height: 0;
   gap: var(--space-0-5);
-  padding: var(--space-1) 0;
+  padding: var(--space-1) 0 var(--space-0-5);
   border-inline-end: 1px solid var(--border);
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.toolWindowRail::-webkit-scrollbar {
-  display: none;
+  overflow: clip;
 }
 
 .toolWindowRail[aria-orientation="vertical"] {
   --toolbar-icon-button-size: var(--size-icon-button-small);
+}
+
+/* For one that needs the room of its spacing to fit the window's default height. */
+.toolWindowRailTight {
+  composes: toolWindowRail;
+}
+:global(:root:not([data-compact], [data-form-factor="phone"])) .toolWindowRailTight[aria-orientation="vertical"] {
+  --toolbar-separator-margin: 2px;
+  --toolbar-button-gap: 0;
+  gap: 0;
+  /* Tomcat's fits exactly, so a page zoom under 100% needs 1px of slack. */
+  padding-block-end: 1px;
+}
+
+/* A button without room keeps its box, behind More Actions: a popup of its own opens there. */
+.toolWindowRail button[data-overflow] {
+  position: absolute;
+  inset-block-start: var(--more-actions-top);
+  visibility: hidden;
+}
+
+/* Its separators and groups take no room. */
+.toolWindowRail :not(button)[data-overflow] {
+  display: contents;
+}
+
+.toolWindowRail :not(button)[data-overflow]::before {
+  display: none;
 }

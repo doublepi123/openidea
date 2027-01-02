@@ -4,10 +4,11 @@ import * as openUrl from "./openUrl";
 
 const PAGE = "https://auth.example.com/authorize?state=ours";
 
-async function start(signal = new AbortController().signal) {
+async function start(signal = new AbortController().signal, port?: number) {
   let take: TakeAddress | undefined;
   let back = "";
   const answer = signInByAddress({
+    port,
     page: (redirectUri) => {
       back = redirectUri;
       return { url: PAGE, state: "ours" };
@@ -29,6 +30,13 @@ it("sends the browser to its own computer and takes the address it ends up at", 
   expect(openUrl.openExternalUrl).toHaveBeenCalledWith(PAGE);
   expect(take(` ${back}?code=a%20b&state=ours\n`)).toBe(true);
   await expect(answer).resolves.toEqual({ redirectUri: back, query: "code=a%20b&state=ours" });
+});
+
+it("uses the port the app is registered with", async () => {
+  const { answer, take, back } = await start(undefined, 8080);
+  expect(back).toBe("http://127.0.0.1:8080/callback");
+  expect(take(`${back}?code=a&state=ours`)).toBe(true);
+  await answer;
 });
 
 it.each([

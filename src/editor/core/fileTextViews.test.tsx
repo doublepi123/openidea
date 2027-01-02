@@ -4,9 +4,10 @@ import type * as TauriCore from "@tauri-apps/api/core";
 import type * as Ipc from "@/platform/ipc";
 import { act, render, waitFor } from "@testing-library/react";
 import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { Decoration, EditorView } from "@codemirror/view";
 import type { NotebookSnapshot } from "@/bindings";
 import type { Settings } from "@/platform/ipc";
+import { lineInlays } from "@/workbench/review/lineInlays";
 import { useProject } from "@/platform/project";
 import { trackRuntimeSettings } from "@/features/settings/runtime";
 import { PreviewEditor } from "@/features/todo/PreviewEditor";
@@ -160,6 +161,46 @@ function notebookSession(): NotebookSession {
 }
 
 describe("views of a file outside its editor tab (#8168)", () => {
+  it("overrides inline italics and remeasures open views on both changes of Disable editor italics", async () => {
+    setEditor({});
+    const preview = await viewIn(render(<CodePreview path="/p/b.ts" line={0} highlights={[]} />).container);
+    const mark = Decoration.mark({
+      class: "plugin-mark",
+      attributes: { style: "font-style: italic; font-weight: 700" },
+    });
+    const diff = new EditorView({
+      doc: "x",
+      extensions: [
+        viewerBase({ readOnly: true }),
+        EditorView.decorations.of(Decoration.set([mark.range(0, 1)])),
+        lineInlays([{ key: "comment", line: 0, content: <i style={{ fontStyle: "italic" }}>note</i> }]),
+      ],
+      parent: document.body,
+    });
+    views.push(diff);
+    await act(async () => {});
+    const note = () => getComputedStyle(diff.contentDOM.querySelector(".cm-lineInlay i")!).fontStyle;
+    const style = () => getComputedStyle(diff.contentDOM.querySelector(".plugin-mark")!);
+    const root = document.documentElement;
+    expect(root.dataset.disableEditorItalics).toBeUndefined();
+    expect(style().fontStyle).toBe("italic");
+    const initial = [preview.themeClasses, diff.themeClasses];
+    setEditor({ disableItalics: true });
+    expect(root.dataset.disableEditorItalics).toBe("");
+    expect(style().fontStyle).toBe("normal");
+    expect(style().fontWeight).toBe("700");
+    // A review comment under a line is not the file's text.
+    expect(note()).toBe("italic");
+    expect(preview.themeClasses).not.toBe(initial[0]);
+    expect(diff.themeClasses).not.toBe(initial[1]);
+    setEditor({ disableItalics: true, colorScheme: "dark" });
+    expect(style().fontStyle).toBe("normal");
+    setEditor({ disableItalics: false });
+    expect(root.dataset.disableEditorItalics).toBeUndefined();
+    expect(style().fontStyle).toBe("italic");
+    expect([preview.themeClasses, diff.themeClasses]).toEqual(initial);
+  });
+
   it("draw its text with Settings › Editor › Font, and follow changes", async () => {
     setEditor({
       fontFamily: "Comic Mono",

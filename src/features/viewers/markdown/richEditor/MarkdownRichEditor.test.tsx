@@ -974,7 +974,7 @@ describe("untouched blocks in Live Preview", () => {
       const urlInput2 = screen.getByLabelText<HTMLInputElement>("Link URL");
       fireEvent.change(urlInput2, { target: { value: "https://example.com" } });
       fireEvent.keyDown(urlInput2, { key: "Enter" });
-      expect(view.state.doc.toString()).toBe("Check [Specs](./specs.md) [https://example.com](https://example.com)\n");
+      expect(view.state.doc.toString()).toBe("Check [Specs](./specs.md) https://example.com\n");
     } finally {
       usePlatform.setState({ os });
     }

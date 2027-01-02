@@ -1,15 +1,19 @@
-//! Git logins in a dev container, with a real `openidea-server` and `git` for the container and this
-//! process as the desktop. In a process of its own: the desktop's `git` reads its environment.
+//! Git logins and SSH keys in a dev container, with a real `openidea-server`, `git` and `ssh` for the
+//! container and this process as the desktop. In a process of its own: the desktop's `git` reads its environment.
 #![cfg(unix)]
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
 use ide_core::CancellationToken;
 use ide_host::git_logins::{
     ANSWERS, GIT_IDENTITY, GIT_LOGIN_DROPPED, GIT_LOGIN_REQUEST, LoginReply, LoginRequest, Logins, Turns,
 };
+use ide_host::ssh_keys::{self, KeysRequest, Question, Questions, SSH_KEYS_REQUEST};
 use ide_jsonrpc::{Handler, Peer};
 use ide_workspace::{SettingsScope, SettingsStore};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -67,14 +71,20 @@ fn project(name: &str) -> PathBuf {
     canonical(&dir)
 }
 
-/// What the desktop keeps: its settings, the folder it asks Git from, and whose turn it is.
-struct Store(tempfile::TempDir, SettingsStore, Turns);
+/// What the desktop keeps: its settings, the folder it asks Git from and its SSH agent listens in, and
+/// whose turn it is.
+struct Store(tempfile::TempDir, SettingsStore, Turns, Questions);
 
 fn store() -> Arc<Store> {
     computer();
     let data = tempfile::tempdir().unwrap();
     let settings = SettingsStore::load(data.path(), None);
-    Arc::new(Store(data, settings, Turns::default()))
+    Arc::new(Store(data, settings, Turns::default(), Questions::default()))
+}
+
+fn desktop() -> &'static tokio::runtime::Runtime {
+    static DESKTOP: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    DESKTOP.get_or_init(|| tokio::runtime::Runtime::new().unwrap())
 }
 
 impl Store {
@@ -90,9 +100,7 @@ impl Store {
         project: &str,
         ask: impl AsyncFnOnce(String) -> Option<bool>,
     ) -> LoginReply {
-        static DESKTOP: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-        let desktop = DESKTOP.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
-        desktop.block_on(logins.answer(request, project, &self.1, self.0.path(), async |question| {
+        desktop().block_on(logins.answer(request, project, &self.1, self.0.path(), async |question| {
             if let Some(allow) = ask(question).await {
                 self.set_answer(project, allow.into());
             }
@@ -105,9 +113,55 @@ impl Store {
         self.1.set_map_entry(SettingsScope::Global, ANSWERS, project, answer).unwrap();
     }
 
+    fn set_keys(&self, project: &str, answer: Value) {
+        self.1.set_map_entry(SettingsScope::Global, ssh_keys::ANSWERS, project, answer).unwrap();
+    }
+
+    fn agent(&self) -> PathBuf {
+        self.0.path().join("agent")
+    }
+
+    /// Starts this computer's SSH agent, without keys.
+    fn start_agent(&self) -> Agent {
+        let agent = Command::new("ssh-agent").args(["-D", "-a"]).arg(self.agent()).stdout(Stdio::null()).spawn();
+        let agent = Agent(agent.unwrap());
+        let end = Instant::now() + Duration::from_secs(10);
+        while UnixStream::connect(self.agent()).is_err() {
+            assert!(Instant::now() < end, "the agent does not start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        agent
+    }
+
+    /// Gives it a new key, and returns the public one.
+    fn add_key(&self, name: &str, limits: &[&str]) -> PathBuf {
+        let key = new_key(&self.0.path().join(name));
+        let added = Command::new("ssh-add").env("SSH_AUTH_SOCK", self.agent()).args(limits).arg(&key).output().unwrap();
+        assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+        std::fs::remove_file(&key).unwrap();
+        key.with_extension("pub")
+    }
+
     fn turn_off(&self) {
         self.1.set(SettingsScope::Global, "vcs.git.shareWithContainers", json!(false)).unwrap();
     }
+}
+
+struct Agent(Child);
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn new_key(path: &Path) -> PathBuf {
+    let comment = path.file_name().unwrap();
+    let mut made = Command::new("ssh-keygen");
+    made.args(["-q", "-t", "ed25519", "-N", "", "-C"]).arg(comment).arg("-f").arg(path);
+    assert!(made.status().unwrap().success());
+    path.to_owned()
 }
 
 /// What the person says, and after how long.
@@ -119,7 +173,7 @@ struct Desktop {
     project: String,
     said: Said,
     requests: AtomicUsize,
-    questions: Mutex<Vec<String>>,
+    questions: Arc<Mutex<Vec<String>>>,
     /// How many of them are on the screen.
     open: Arc<()>,
     logins: Logins,
@@ -139,7 +193,7 @@ impl Desktop {
             project: project.to_owned(),
             said: (wait, said),
             requests: AtomicUsize::new(0),
-            questions: Mutex::default(),
+            questions: Arc::default(),
             open: Arc::default(),
             logins: Logins::new(store.2.clone()),
             dropped: AtomicUsize::new(0),
@@ -159,6 +213,28 @@ impl Desktop {
     fn questions(&self) -> usize {
         self.questions.lock().len()
     }
+
+    /// As the window does, with the question beside the answer.
+    fn use_keys(&self, request: &KeysRequest) -> ssh_keys::KeysReply {
+        let (store, project) = (self.store.clone(), self.project.clone());
+        if let Some(question) = Question::due(request, &project, &store.1, &store.3) {
+            let (questions, open, said) = (self.questions.clone(), self.open.clone(), self.said);
+            let (store, project, closed) = (store.clone(), project.clone(), self.logins.closed.clone());
+            desktop().spawn_blocking(move || {
+                let show = async |text| {
+                    questions.lock().push(text);
+                    let _open = open;
+                    tokio::time::sleep(said.0).await;
+                    if let Some(allow) = said.1 {
+                        store.set_keys(&project, allow.into());
+                    }
+                    Ok(())
+                };
+                desktop().block_on(question.ask(&closed, &store.1, Some(store.agent()), show));
+            });
+        }
+        desktop().block_on(self.logins.use_keys(request, &project, &store.1, || Some(store.agent())))
+    }
 }
 
 impl Handler for Desktop {
@@ -174,19 +250,23 @@ impl Handler for Desktop {
     }
 
     fn on_request(&self, method: &str, params: Value) -> Result<Value, (i64, String)> {
-        assert_eq!(method, GIT_LOGIN_REQUEST);
         self.requests.fetch_add(1, Ordering::SeqCst);
+        if method == SSH_KEYS_REQUEST {
+            let reply = self.use_keys(&serde_json::from_value(params).unwrap());
+            return Ok(serde_json::to_value(reply).unwrap());
+        }
         while self.busy.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        let request: LoginRequest = serde_json::from_value(params).unwrap();
-        let reply = self.store.settle(&self.logins, &request, &self.project, async |question| {
+        let ask = async |question| {
             self.questions.lock().push(question);
             let _open = self.open.clone();
             tokio::time::sleep(self.said.0).await;
             self.said.1
-        });
-        Ok(serde_json::to_value(reply).unwrap())
+        };
+        assert_eq!(method, GIT_LOGIN_REQUEST);
+        let request: LoginRequest = serde_json::from_value(params).unwrap();
+        Ok(serde_json::to_value(self.store.settle(&self.logins, &request, &self.project, ask)).unwrap())
     }
 }
 
@@ -197,13 +277,46 @@ impl Container {
     fn new() -> Arc<Self> {
         computer();
         // Socket paths are short.
-        Arc::new(Self(tempfile::Builder::new().prefix("c").tempdir_in("/tmp").unwrap()))
+        let container = Self(tempfile::Builder::new().prefix("c").tempdir_in("/tmp").unwrap());
+        container.ssh_config("IdentityFile none\n");
+        Arc::new(container)
     }
 
     fn folder(&self, name: &str) -> PathBuf {
         let dir = canonical(self.0.path()).join(name);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.path().join(name)
+    }
+
+    /// Its `ssh` reads this configuration, and never that of the person who runs the tests.
+    fn ssh_config(&self, text: &str) {
+        std::fs::write(self.file("ssh_config"), text).unwrap();
+        std::fs::create_dir_all(self.file("bin")).unwrap();
+        let path = std::env::var_os("PATH").unwrap();
+        let ssh = std::env::split_paths(&path).map(|dir| dir.join("ssh")).find(|ssh| ssh.is_file()).unwrap();
+        let script = format!("#!/bin/sh\nexec {} -F {}/ssh_config \"$@\"\n", ssh.display(), self.0.path().display());
+        std::fs::write(self.file("bin/ssh"), script).unwrap();
+        let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(self.file("bin/ssh"), executable).unwrap();
+    }
+
+    /// Where programs that the server starts find their agent.
+    fn socket(&self) -> PathBuf {
+        self.file("s/run/ssh-agent.sock")
+    }
+
+    /// A program in the folder `name` with that agent: whether it worked, and what it says.
+    async fn with_keys(&self, name: &str, program: &str, args: &[&str]) -> (bool, String) {
+        let mut cmd = self.command(program, &self.folder(name));
+        cmd.env("PATH", format!("{}:{}", self.file("bin").display(), std::env::var("PATH").unwrap()));
+        cmd.env("SSH_AUTH_SOCK", self.socket()).args(args);
+        let out = tokio::task::spawn_blocking(move || cmd.output().unwrap()).await.unwrap();
+        let text = [out.stdout, out.stderr].concat();
+        (out.status.success(), String::from_utf8_lossy(&text).into_owned())
     }
 
     fn command(&self, program: &str, folder: &Path) -> Command {
@@ -230,6 +343,9 @@ impl Container {
             ("XDG_CONFIG_HOME", &format!("{home}/.config")),
             ("OPENIDEA_SERVER_HOME", &format!("{home}/s")),
             (if dev_container { "OPENIDEA_LIFECYCLE_DONE" } else { "OTHER" }, "1"),
+            (if self.file("on-a-server").exists() { "OTHER" } else { ssh_keys::LENT_ENV }, "1"),
+            (if self.file("own-agent").exists() { "SSH_AUTH_SOCK" } else { "OTHER" }, "/own/agent"),
+            ("PATH", &format!("{home}/bin:{}", std::env::var("PATH").unwrap())),
             ("OPENIDEA_SKIP_SHELL_ENV", "1"),
             // Apple's Git has a system configuration of its own, with a credential helper.
             ("GIT_CONFIG_NOSYSTEM", if Path::new(&system).exists() { "0" } else { "1" }),
@@ -841,4 +957,464 @@ fn a_configuration_that_never_ends_is_given_up() {
         assert!(ide_vcs::user_identity(&project, &stop).is_err());
     });
     assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+// ---- SSH keys ---------------------------------------------------------------
+
+/// A container is a Linux, and its server finds out from `/proc` who asks.
+#[cfg(target_os = "linux")]
+mod keys {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    const NONE: &str = "has no identities";
+    /// Less than any question in these tests stays open.
+    const AT_ONCE: Duration = Duration::from_secs(8);
+
+    /// One message to the agent at the other end of `stream`, and its answer.
+    fn exchange(stream: &mut UnixStream, message: &[u8]) -> Vec<u8> {
+        stream.write_all(&[&(message.len() as u32).to_be_bytes(), message].concat()).unwrap();
+        let mut len = [0; 4];
+        stream.read_exact(&mut len).unwrap();
+        let mut answer = vec![0; u32::from_be_bytes(len) as usize];
+        stream.read_exact(&mut answer).unwrap();
+        answer
+    }
+
+    fn question(rest: &str) -> String {
+        format!("Allow the dev container of app to use your SSH keys? {rest}")
+    }
+
+    /// Until the answer to the question is saved.
+    async fn answered(store: &Store) {
+        let saved = || store.1.read_effective(|s| !s.vcs.git.container_keys.is_empty());
+        until("the answer is saved", saved).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_container_uses_the_keys_and_cannot_change_the_agent() {
+        let (store, container) = (store(), Container::new());
+        let _agent = store.start_agent();
+        let public = store.add_key("laptop", &[]);
+        // Who allowed the logins has not allowed the keys.
+        store.set_answer("/work/app", json!(true));
+        let desktop = Desktop::new(&store, "/work/app", Some(true));
+        let _window = container.open("app", desktop.clone()).await;
+        // A yes counts from the next try.
+        let (_, listed) = container.with_keys("app", "ssh-add", &["-l"]).await;
+        assert!(listed.contains(NONE), "{listed}");
+        answered(&store).await;
+        assert_eq!(*desktop.questions.lock(), [question("ssh-add asked for them.")]);
+        let (ok, listed) = container.with_keys("app", "ssh-add", &["-l"]).await;
+        assert!(ok && listed.contains(" laptop "), "{listed}");
+        std::fs::write(container.folder("app").join("text"), "signed").unwrap();
+        let sign = ["-Y", "sign", "-n", "file", "-f", public.to_str().unwrap(), "text"];
+        let (ok, said) = container.with_keys("app", "ssh-keygen", &sign).await;
+        assert!(ok && container.folder("app").join("text.sig").exists(), "{said}");
+        let own = new_key(&container.file("own"));
+        for change in [vec!["-D"], vec!["-d", public.to_str().unwrap()], vec![own.to_str().unwrap()]] {
+            assert!(!container.with_keys("app", "ssh-add", &change).await.0, "{change:?}");
+        }
+        assert_eq!(container.with_keys("app", "ssh-add", &["-l"]).await.1, listed);
+        assert_eq!(desktop.questions(), 1);
+        let kept = Command::new("grep").args(["-rl", "PRIVATE KEY"]).arg(container.0.path()).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&kept.stdout).trim(), own.to_str().unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn without_a_yes_the_agent_has_no_keys() {
+        let (store, container) = (store(), Container::new());
+        let _agent = store.start_agent();
+        store.add_key("laptop", &[]);
+        let desktop = Desktop::new(&store, "/work/app", Some(true));
+        // No window is open.
+        let window = container.open("app", desktop.clone()).await;
+        drop(window);
+        assert!(container.with_keys("app", "ssh-add", &["-l"]).await.1.contains(NONE));
+        let _window = container.open("app", desktop.clone()).await;
+        store.set_keys("/work/app", json!(false));
+        assert!(container.with_keys("app", "ssh-add", &["-l"]).await.1.contains(NONE));
+        store.set_keys("/work/app", json!(true));
+        store.turn_off();
+        assert!(container.with_keys("app", "ssh-add", &["-l"]).await.1.contains(NONE));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(desktop.questions(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nobody_is_asked_for_keys_that_are_not_there() {
+        let (store, container) = (store(), Container::new());
+        let desktop = Desktop::new(&store, "/work/app", Some(true));
+        let _window = container.open("app", desktop.clone()).await;
+        container.with_keys("app", "ssh-add", &["-l"]).await;
+        let _agent = store.start_agent();
+        container.with_keys("app", "ssh-add", &["-l"]).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(desktop.questions(), 0);
+        store.add_key("laptop", &[]);
+        container.with_keys("app", "ssh-add", &["-l"]).await;
+        answered(&store).await;
+        assert_eq!(desktop.questions(), 1);
+    }
+
+    /// A login with a password, and a configuration that runs a command: both as without an agent.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nothing_waits_for_the_answer_and_nothing_is_started() {
+        let (store, container) = (store(), Container::new());
+        let _agent = store.start_agent();
+        store.add_key("laptop", &[]);
+        let port = ide_ssh::testing::sshd(container.0.path().to_owned(), Arc::new(|_: &str| ("done".into(), 0))).await;
+        let (count, askpass) = (container.file("count"), container.file("askpass"));
+        std::fs::write(&askpass, "#!/bin/sh\necho secret\n").unwrap();
+        std::fs::set_permissions(&askpass, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        container.ssh_config(&format!(
+            "Match exec \"echo x >> {}\"\n User dev\nHost work\n HostName 127.0.0.1\n Port {port}\n\
+             Host *\n StrictHostKeyChecking no\n UserKnownHostsFile /dev/null\n",
+            count.display()
+        ));
+        let desktop = Desktop::unanswered(&store, "/work/app");
+        let _window = container.open("app", desktop.clone()).await;
+        for runs in 1..=2 {
+            let mut cmd = container.command("ssh", &container.folder("app"));
+            cmd.env("PATH", format!("{}:{}", container.file("bin").display(), std::env::var("PATH").unwrap()));
+            cmd.env("SSH_ASKPASS", &askpass).env("SSH_ASKPASS_REQUIRE", "force");
+            cmd.env("SSH_AUTH_SOCK", container.socket()).args(["-o", "SendEnv=LANG", "work", "git-receive-pack"]);
+            let started = Instant::now();
+            let out = tokio::task::spawn_blocking(move || cmd.output().unwrap()).await.unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(started.elapsed() < AT_ONCE, "{:?}", started.elapsed());
+            assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), runs);
+        }
+        until("the question opens", || desktop.open() == 1).await;
+        assert_eq!(*desktop.questions.lock(), [question("ssh asked for them to connect to work.")]);
+    }
+
+    /// Another client that is called `ssh` has options of its own.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn another_ssh_is_only_named() {
+        let (store, container) = (store(), Container::new());
+        let _agent = store.start_agent();
+        store.add_key("laptop", &[]);
+        let python = Command::new("python3").args(["-c", "import sys; print(sys.executable)"]).output().unwrap();
+        let python = String::from_utf8(python.stdout).unwrap();
+        std::fs::remove_file(container.file("bin/ssh")).unwrap();
+        std::os::unix::fs::symlink(python.trim(), container.file("bin/ssh")).unwrap();
+        let desktop = Desktop::new(&store, "/work/app", Some(false));
+        let _window = container.open("app", desktop.clone()).await;
+        container.with_keys("app", "ssh", &[script(&container).to_str().unwrap(), "30", "host"]).await;
+        answered(&store).await;
+        assert_eq!(*desktop.questions.lock(), [question("ssh asked for them.")]);
+        assert_eq!(desktop.requests.load(Ordering::SeqCst), 1);
+    }
+
+    /// Lists the keys; with `orphan` from a child whose parent connected and has ended.
+    fn script(container: &Container) -> PathBuf {
+        let file = container.file("list.py");
+        let text = "import os, socket, sys, time\ns = socket.socket(socket.AF_UNIX); s.connect(os.environ['SSH_AUTH_SOCK'])\n\
+                    if sys.argv[1] == 'orphan':\n if os.fork(): os._exit(0)\n time.sleep(.5)\n\
+                    s.sendall(b'\\0\\0\\0\\1\\x0b'); print('keys', s.recv(9)[8])\n";
+        std::fs::write(&file, text).unwrap();
+        file
+    }
+
+    /// However many ask. Closed with Esc, it is back after a minute.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_project_has_one_question_and_then_a_pause() {
+        let (store, container) = (store(), Container::new());
+        let _agent = store.start_agent();
+        store.add_key("laptop", &[]);
+        let desktop = Desktop::after(Duration::from_secs(1), &store, "/work/app", None);
+        let _window = container.open("app", desktop.clone()).await;
+        let many = (0..20).map(|_| container.with_keys("app", "ssh-add", &["-l"]));
+        for (ok, _) in futures::future::join_all(many).await {
+            assert!(!ok);
+        }
+        until("the question closes", || desktop.questions() == 1 && desktop.open() == 0).await;
+        let closed_before = |secs| {
+            let then = tokio::time::Instant::now() - Duration::from_secs(secs);
+            store.3.lock().insert("/work/app".into(), Some(then));
+        };
+        closed_before(50);
+        container.with_keys("app", "ssh-add", &["-l"]).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(desktop.questions(), 1);
+        closed_before(60);
+        container.with_keys("app", "ssh-add", &["-l"]).await;
+        until("it comes back", || desktop.questions() == 2).await;
+    }
+
+    #[tokio::test]
+    async fn a_question_stays_until_it_is_answered() {
+        let store = store();
+        let _agent = store.start_agent();
+        store.add_key("laptop", &[]);
+        let due = || Question::due(&KeysRequest::default(), "/work/app", &store.1, &store.3);
+        let (shown, closed) = (tokio::sync::Notify::new(), CancellationToken::new());
+        let (yes, answer) = tokio::sync::oneshot::channel();
+        let show = async |_| {
+            shown.notify_one();
+            answer.await.unwrap();
+            store.set_keys("/work/app", true.into());
+            Ok(())
+        };
+        let night = async {
+            shown.notified().await;
+            tokio::time::pause();
+            tokio::time::sleep(Duration::from_secs(12 * 60 * 60)).await;
+            assert!(due().is_none());
+            yes.send(()).expect("the question is gone");
+        };
+        tokio::join!(due().unwrap().ask(&closed, &store.1, Some(store.agent()), show), night);
+        assert!(store.3.lock().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_question_closes_with_its_window_and_comes_back_in_the_next() {
+        let (store, container) = (store(), Container::new());
+        let _agent = store.start_agent();
+        store.add_key("laptop", &[]);
+        let desktop = Desktop::unanswered(&store, "/work/app");
+        let window = container.open("app", desktop.clone()).await;
+        container.with_keys("app", "ssh-add", &["-l"]).await;
+        until("the question opens", || desktop.open() == 1).await;
+        drop(window);
+        until("it closes", || desktop.open() == 0).await;
+        let desktop = Desktop::new(&store, "/work/app", None);
+        let _window = container.open("app", desktop.clone()).await;
+        container.with_keys("app", "ssh-add", &["-l"]).await;
+        until("it opens again", || desktop.questions() == 1).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_background_check_uses_allowed_keys_and_asks_nobody() {
+        let (store, container) = (store(), Container::new());
+        let _agent = store.start_agent();
+        store.add_key("laptop", &[]);
+        let app = repository(&container);
+        git(&app, &["remote", "set-url", "origin", "git@localhost:team/app.git"]);
+        // Git's own `ssh`, as far as its agent.
+        let seen = container.file("seen");
+        git(&app, &["config", "core.sshCommand", &format!("ssh-add -l > {} 2>&1; false", seen.display())]);
+        let desktop = Desktop::new(&store, "/work/app", Some(true));
+        let window = container.open("app", desktop.clone()).await;
+        check(&window, &app).await;
+        assert!(std::fs::read_to_string(&seen).unwrap().contains(NONE));
+        store.set_keys("/work/app", json!(true));
+        check(&window, &app).await;
+        assert!(std::fs::read_to_string(&seen).unwrap().contains(" laptop "));
+        assert_eq!(desktop.questions(), 0);
+    }
+
+    /// Its own connections, as for deployment, and the list of signing keys in Settings.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_server_uses_allowed_keys_and_asks_nobody() {
+        let (store, container) = (store(), Container::new());
+        let _agent = store.start_agent();
+        store.add_key("laptop", &[]);
+        let port = ide_ssh::testing::sshd(container.0.path().to_owned(), Arc::new(|_: &str| ("done".into(), 0))).await;
+        std::fs::create_dir_all(container.file(".ssh")).unwrap();
+        let config = format!(
+            "Host work\n HostName 127.0.0.1\n Port {port}\n User dev\n StrictHostKeyChecking no\n UserKnownHostsFile /dev/null\n"
+        );
+        std::fs::write(container.file(".ssh/config"), config).unwrap();
+        let app = repository(&container);
+        let desktop = Desktop::unanswered(&store, "/work/app");
+        let window = container.open("app", desktop.clone()).await;
+        let config = json!({ "id": "x", "name": "work", "host": "work", "port": null, "user": "", "auth": "openSsh", "keyFile": "", "saveSecret": false, "startDirectory": "" });
+        for (allowed, keys) in [(false, 0), (true, 1)] {
+            let requests = desktop.requests.load(Ordering::SeqCst);
+            let started = Instant::now();
+            let test = json!({ "config": config, "secret": "secret", "proxyPassword": null });
+            let _ = invoke(&window, "ssh_test", test).await;
+            assert!(desktop.requests.load(Ordering::SeqCst) > requests, "it asks its agent");
+            let listed = invoke(&window, "vcs_ssh_signing_keys", json!({ "repo": app, "request": 9 })).await.unwrap();
+            assert_eq!(listed.as_array().unwrap().len(), keys, "{listed}");
+            assert!(started.elapsed() < AT_ONCE, "{:?}", started.elapsed());
+            assert_eq!((desktop.questions(), allowed), (0, allowed));
+            store.set_keys("/work/app", json!(true));
+        }
+    }
+
+    /// What its Git gets as `SSH_AUTH_SOCK`.
+    async fn agent_of(container: &Arc<Container>, store: &Arc<Store>) -> String {
+        let app = repository(container);
+        git(&app, &["remote", "set-url", "origin", "git@localhost:team/app.git"]);
+        let seen = container.file("seen");
+        let print = format!("printf %s \"$SSH_AUTH_SOCK\" > {}; false", seen.display());
+        git(&app, &["config", "core.sshCommand", &print]);
+        let window = container.open("app", Desktop::new(store, "/work/app", None)).await;
+        check(&window, &app).await;
+        std::fs::read_to_string(&seen).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_agent_a_container_has_stays() {
+        let (store, container) = (store(), Container::new());
+        let ours = canonical(container.0.path()).join("s/run/ssh-agent.sock");
+        assert_eq!(agent_of(&container, &store).await, ours.to_str().unwrap());
+        let container = Container::new();
+        std::fs::write(container.file("own-agent"), "").unwrap();
+        assert_eq!(agent_of(&container, &store).await, "/own/agent");
+    }
+
+    /// Its desktop lends no keys yet.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_container_on_a_server_gets_no_agent() {
+        let (store, container) = (store(), Container::new());
+        std::fs::write(container.file("on-a-server"), "").unwrap();
+        let agent = agent_of(&container, &store).await;
+        assert!(!agent.contains("ssh-agent.sock") && !container.socket().exists(), "{agent}");
+    }
+
+    /// A program keeps the path it started with, or even its connection.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_program_that_waited_out_a_closed_window_gets_the_keys_again() {
+        let (store, container) = (store(), Container::new());
+        let _agent = store.start_agent();
+        store.add_key("laptop", &[]);
+        store.set_keys("/work/app", json!(true));
+        let keep = container.file("keep.py");
+        std::fs::write(&keep, "import os, socket, sys\ns = socket.socket(socket.AF_UNIX); s.connect(os.environ['SSH_AUTH_SOCK'])\nfor line in sys.stdin:\n s.sendall(b'\\0\\0\\0\\1\\x0b'); n = int.from_bytes(s.recv(4), 'big'); a = s.recv(n); print(a[4], flush=True)\n").unwrap();
+        let window = container.open("app", Desktop::new(&store, "/work/app", None)).await;
+        let mut program = container.command("python3", &container.folder("app"));
+        program.arg(&keep).env("SSH_AUTH_SOCK", container.socket()).stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut program = program.spawn().unwrap();
+        let (mut ask, mut answers) =
+            (program.stdin.take().unwrap(), std::io::BufReader::new(program.stdout.take().unwrap()));
+        let mut list = || {
+            let mut line = String::new();
+            tokio::task::block_in_place(|| {
+                ask.write_all(b"\n").unwrap();
+                std::io::BufRead::read_line(&mut answers, &mut line).unwrap();
+            });
+            line.trim().to_owned()
+        };
+        assert_eq!(list(), "1");
+        drop(window);
+        assert_eq!(list(), "0");
+        let window = container.open("app", Desktop::new(&store, "/work/app", None)).await;
+        assert_eq!(list(), "1");
+        drop((ask, answers));
+        program.wait().unwrap();
+        // The container starts again.
+        drop(window);
+        container.close();
+        until("the server ends", || UnixStream::connect(container.socket()).is_err()).await;
+        let _window = container.open("app", Desktop::new(&store, "/work/app", None)).await;
+        assert!(container.with_keys("app", "ssh-add", &["-l"]).await.0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_signature_goes_by_the_answer_of_that_moment() {
+        let (store, container) = (store(), Container::new());
+        let _agent = store.start_agent();
+        let public = store.add_key("laptop", &[]);
+        store.set_keys("/work/app", json!(true));
+        let _window = container.open("app", Desktop::new(&store, "/work/app", None)).await;
+        let text = container.folder("app").join("text");
+        std::fs::write(&text, "signed").unwrap();
+        let sign = ["-Y", "sign", "-n", "file", "-f", public.to_str().unwrap(), text.to_str().unwrap()];
+        assert!(container.with_keys("app", "ssh-keygen", &sign).await.0);
+        std::fs::remove_file(text.with_extension("sig")).unwrap();
+        store.set_keys("/work/app", json!(false));
+        assert!(!container.with_keys("app", "ssh-keygen", &sign).await.0);
+    }
+
+    /// A project's program never counts for another one, not even when nobody knows whose it is.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn keys_are_for_the_project_of_the_program() {
+        let (store, container) = (store(), Container::new());
+        let _agent = store.start_agent();
+        store.add_key("laptop", &[]);
+        store.set_keys("/work/lib", json!(true));
+        let (app, lib) = (Desktop::new(&store, "/work/app", None), Desktop::new(&store, "/work/lib", None));
+        let windows = (container.open("app", app.clone()).await, container.open("lib", lib.clone()).await);
+        assert!(container.with_keys("lib", "ssh-add", &["-l"]).await.0);
+        assert!(container.with_keys("app", "ssh-add", &["-l"]).await.1.contains(NONE));
+        until("the window of app asks", || app.questions() == 1).await;
+        let list = script(&container).to_str().unwrap().to_owned();
+        for folder in ["app", "elsewhere"] {
+            let (_, said) = container.with_keys(folder, "python3", &[&list, "orphan"]).await;
+            assert_eq!(said, "keys 0\n", "{folder}");
+        }
+        // One that works elsewhere belongs to the project it was started in.
+        let (_, said) = container.with_keys("lib", "sh", &["-c", "(cd / && ssh-add -l); true"]).await;
+        assert!(said.contains(" laptop "), "{said}");
+        // The window of its project is closed.
+        drop(windows.1);
+        assert!(container.with_keys("lib", "ssh-add", &["-l"]).await.1.contains(NONE));
+        assert_eq!((app.questions(), lib.questions()), (1, 0));
+    }
+
+    /// A key added with `ssh-add -h` is for some servers only. The container is none of this computer's
+    /// programs, which may use it without saying for which.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_key_for_one_server_stays_for_that_server() {
+        let (store, container) = (store(), Container::new());
+        let _agent = store.start_agent();
+        let port = ide_ssh::testing::sshd(container.0.path().to_owned(), Arc::new(|_: &str| (String::new(), 0))).await;
+        let known = container.file("known");
+        container.ssh_config(&format!(
+            "Host work\n HostName 127.0.0.1\n Port {port}\n HostKeyAlias git.example\n\
+             Host *\n BatchMode yes\n StrictHostKeyChecking no\n UserKnownHostsFile {}\n IdentityFile none\n",
+            known.display()
+        ));
+        let desktop = Desktop::new(&store, "/work/app", Some(true));
+        let _window = container.open("app", desktop.clone()).await;
+        container.with_keys("app", "ssh", &["work"]).await;
+        store.add_key("limited", &["-H", known.to_str().unwrap(), "-h", "git.example"]);
+        // Only what `ssh` proves about its server shows that there is a key to ask for.
+        assert!(container.with_keys("app", "ssh-add", &["-l"]).await.1.contains(NONE));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(desktop.questions(), 0);
+        container.with_keys("app", "ssh", &["work"]).await;
+        answered(&store).await;
+        let (_, said) = container.with_keys("app", "ssh", &["-v", "work"]).await;
+        assert!(said.contains("Offering public key: limited"), "{said}");
+        store.add_key("laptop", &[]);
+        let (_, listed) = container.with_keys("app", "ssh-add", &["-l"]).await;
+        assert!(listed.contains(" laptop ") && !listed.contains(" limited "), "{listed}");
+    }
+
+    /// An agent that waits for a touch: the window still has threads for everything else.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn many_that_wait_for_the_agent_leave_room() {
+        let (store, container) = (store(), Container::new());
+        store.set_answer("/work/app", json!(true));
+        store.set_keys("/work/app", json!(true));
+        let _silent = UnixListener::bind(store.agent()).unwrap();
+        let desktop = Desktop::new(&store, "/work/app", None);
+        let _window = container.open("app", desktop.clone()).await;
+        let list = script(&container);
+        let waiting: Vec<_> = (0..40)
+            .map(|_| {
+                let mut cmd = container.command("python3", &container.folder("app"));
+                cmd.arg(&list).arg("-").env("SSH_AUTH_SOCK", container.socket()).stderr(Stdio::null()).spawn().unwrap()
+            })
+            .collect();
+        until("they wait", || desktop.requests.load(Ordering::SeqCst) == 32).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(desktop.requests.load(Ordering::SeqCst), 32);
+        let started = Instant::now();
+        assert!(container.login("app", URL).await.is_ok());
+        assert!(started.elapsed() < AT_ONCE, "{:?}", started.elapsed());
+        for mut program in waiting {
+            program.kill().unwrap();
+            program.wait().unwrap();
+        }
+        until("all are dropped", || desktop.dropped.load(Ordering::SeqCst) >= 32).await;
+    }
+
+    /// What goes before a request is small, so that the window's connection stays.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_huge_proof_is_refused() {
+        let (store, container) = (store(), Container::new());
+        let _agent = store.start_agent();
+        let _window = container.open("app", Desktop::new(&store, "/work/app", None)).await;
+        let mut stream = UnixStream::connect(container.socket()).unwrap();
+        let proof = |len| [&b"\x1b\0\0\0\x18session-bind@openssh.com"[..], &vec![7; len]].concat();
+        assert_eq!(exchange(&mut stream, &proof(10_000)), [6]);
+        assert_eq!(exchange(&mut stream, &proof(200_000)), [5]);
+        assert_eq!(exchange(&mut stream, &[11])[0], 12);
+    }
 }

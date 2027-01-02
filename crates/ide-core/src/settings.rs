@@ -76,6 +76,8 @@ pub struct Settings {
     /// Build, Execution, Deployment › Run Targets.
     pub run_targets: Vec<RunTarget>,
     pub cmake: CMakeSettings,
+    /// What an Unreal Engine project builds.
+    pub unreal: UnrealSettings,
     /// Build, Execution, Deployment › Toolchains; the first is the default.
     pub toolchains: Vec<Toolchain>,
     /// Settings › Agents.
@@ -427,6 +429,18 @@ pub enum McpTransport {
     Sse,
 }
 
+/// The app the user registered for OpenIDEA at the authorization server of a remote MCP server, for
+/// one that registers apps only by hand. Its secret is no setting: it is kept with the sign-ins.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct McpOauth {
+    pub client_id: String,
+    /// The port of `http://127.0.0.1:<port>/callback`, when the registration names one; otherwise any free one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub callback_port: Option<u16>,
+}
+
 /// An MCP server passed to coding agents in `session/new`, `session/load` and `session/fork`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
@@ -447,6 +461,9 @@ pub struct AgentMcpServer {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub headers: BTreeMap<String, String>,
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "Option::is_none")]
+    #[specta(optional, type = Option<McpOauth>)]
+    pub oauth: Option<McpOauth>,
     /// Agent provider ids this server is enabled for (e.g. `["claude", "codex"]`);
     /// empty means enabled for all agents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -471,6 +488,7 @@ impl Default for AgentMcpServer {
             env: BTreeMap::new(),
             url: None,
             headers: BTreeMap::new(),
+            oauth: None,
             agents: Vec::new(),
             registry_name: None,
             registry_url: None,
@@ -1076,6 +1094,19 @@ pub struct CMakeSettings {
     pub active_profile: String,
 }
 
+/// What an Unreal Engine project builds and runs. Empty or no longer possible = the editor
+/// target, in Development, for this computer's platform.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UnrealSettings {
+    /// The name of a `Source/<name>.Target.cs`.
+    pub target: String,
+    /// `Debug`, `DebugGame`, `Development`, `Test` or `Shipping`.
+    pub configuration: String,
+    /// The name UnrealBuildTool uses (`Win64`, `Android`).
+    pub platform: String,
+}
+
 /// The presets a profile made from `CMakePresets.json` runs with.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
@@ -1360,6 +1391,7 @@ impl Default for Settings {
             deployment: DeploymentSettings::default(),
             run_targets: Vec::new(),
             cmake: CMakeSettings::default(),
+            unreal: UnrealSettings::default(),
             toolchains: Vec::new(),
             agents: AgentSettings::default(),
             mcp_server: McpServerSettings::default(),
@@ -2040,6 +2072,7 @@ pub struct EditorSettings {
     /// Colours the rainbow bracket depth cycles through (2–5).
     pub rainbow_bracket_colors: u32,
     pub ligatures: bool,
+    pub disable_italics: bool,
     /// Editor › Font and Tools › Terminal › Font: the font pickers list only monospaced fonts.
     pub only_monospaced_fonts: bool,
     /// Fallback font for glyphs the main font lacks; empty = none.
@@ -2107,6 +2140,7 @@ impl Default for EditorSettings {
             rainbow_bracket_kinds: RainbowBracketKinds::default(),
             rainbow_bracket_colors: 3,
             ligatures: false,
+            disable_italics: false,
             only_monospaced_fonts: true,
             fallback_font: String::new(),
             font_weight: 400,

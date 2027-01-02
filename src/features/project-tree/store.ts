@@ -29,7 +29,7 @@ import {
   type KotlinTempLibraryPath,
 } from "@/platform/virtualDocs";
 import { isIgnoredName } from "@/platform/ignoredNames";
-import { tx, txPart } from "@/platform/i18n";
+import { tx, txPart, useI18n } from "@/platform/i18n";
 import { maybeEditorService, notifications, toolWindowService } from "@/workbench/contributions";
 import {
   isPluginProjectViewPane,
@@ -335,6 +335,7 @@ const set = (patch: Partial<ProjectTreeState>) => useProjectTree.setState(patch)
 let memo: {
   unity: UnityProjectInfo | null;
   unreal: UnrealProjectInfo | null;
+  locale: string;
   root: string | null;
   name: string;
   members: readonly string[] | null;
@@ -458,16 +459,26 @@ function paneViewRoots(
   return s.mode === "unity" && s.unity && !s.options.showUnityGenerated ? roots.filter((r) => !r.generated) : roots;
 }
 
+/** `Unreal 5.9`, also for a source build, which is registered under an ID instead of its version. */
+function unrealEngineLabel(engine: UnrealProjectInfo["engine"]): string {
+  if (!engine) return tx("Unreal · engine not found");
+  const { id, version, sourceBuild } = engine;
+  if (version && sourceBuild) return tx`Unreal ${version} (source build)`;
+  return `Unreal ${/^\d+\.\d/.test(id) ? id : (version ?? id)}`;
+}
+
 function selectNativeModel(s: ProjectTreeState): TreeModel {
   const files = filesOf(s);
   const facets = useProject.getState().settings?.projectStructure?.facets;
   const attached = useProjectRoots.getState().attached;
   const nesting = useFileNesting.getState().config;
   const flat = flatRootsOf(s);
+  const { locale } = useI18n.getState();
   if (
     memo &&
     memo.unity === s.unity &&
     memo.unreal === s.unreal &&
+    memo.locale === locale &&
     memo.root === s.root &&
     memo.name === s.name &&
     memo.members === s.members &&
@@ -585,8 +596,10 @@ function selectNativeModel(s: ProjectTreeState): TreeModel {
       const assets = model.byKey.get(unityAssetsRoot(s.root)) ?? model.roots[0];
       if (assets) assets.detail = s.unity.editorVersion ? `Unity ${s.unity.editorVersion}` : "Unity";
     }
-    if (s.unreal && s.mode === "unreal" && model.roots[0])
-      model.roots[0].detail = s.unreal.engine ? `Unreal ${s.unreal.engine.id}` : "Unreal · engine not found";
+    if (s.unreal && s.mode === "unreal" && model.roots[0]) {
+      model.roots[0].detail = unrealEngineLabel(s.unreal.engine);
+      model.roots[0].detailHint = s.unreal.engine?.root;
+    }
     const configured = validateProjectStructure(useProject.getState().settings?.projectStructure).libraries;
     const libraries = extraFolders(contributed).flatMap((r) =>
       r.readOnly &&
@@ -610,6 +623,7 @@ function selectNativeModel(s: ProjectTreeState): TreeModel {
   memo = {
     unity: s.unity,
     unreal: s.unreal,
+    locale,
     root: s.root,
     name: s.name,
     members: s.members,

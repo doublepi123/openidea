@@ -23,6 +23,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Not under `mcp/user/`, where saving the settings forgets every value it does not know.
 const PREFIX: &str = "mcp-oauth/";
+/// Where the secrets of the apps the user registered are kept, by the same names as the sign-ins.
+const CLIENT_PREFIX: &str = "mcp-oauth-client/";
 const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_DOCUMENT: usize = 1 << 20;
 /// A token is refreshed this long before it expires, or halfway through a shorter life.
@@ -59,6 +61,18 @@ pub struct Target {
     pub sse: bool,
     /// The configured headers, sent to the server only.
     pub headers: BTreeMap<String, String>,
+    /// The app the user registered there, if OpenIDEA is not to register itself.
+    pub client_id: Option<String>,
+}
+
+/// The secret of an app the user registered. It goes nowhere but to the sign-in of the server it was
+/// entered for: a project's file can change the address.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientSecret {
+    url: String,
+    client_id: String,
+    secret: String,
 }
 
 /// What is kept in the credential store for a server.
@@ -140,6 +154,11 @@ pub fn key(scope: McpScope, root: Option<&Path>, name: &str) -> String {
     format!("{}{name}", scope_prefix(scope, root))
 }
 
+/// Where the client secret of the server with the sign-in `key` is kept.
+fn client_key(key: &str) -> String {
+    key.replacen(PREFIX, CLIENT_PREFIX, 1)
+}
+
 fn scope_prefix(scope: McpScope, root: Option<&Path>) -> String {
     match (scope, root) {
         (McpScope::Workspace, Some(root)) => {
@@ -176,6 +195,23 @@ impl McpSignIns {
     fn save(&self, key: &str, saved: &Saved) -> IdeResult<Kept> {
         let text = serde_json::to_string(saved).map_err(|e| IdeError::internal(e.to_string()))?;
         self.secrets.set(key, &text)
+    }
+
+    /// The client secret the user entered for the app `client_id` and the server at `url`.
+    pub fn client_secret(&self, key: &str, url: &str, client_id: &str) -> Option<String> {
+        let saved: ClientSecret = serde_json::from_str(&self.secrets.get(&client_key(key))?).ok()?;
+        (saved.url == url && saved.client_id == client_id).then_some(saved.secret)
+    }
+
+    /// Keeps `secret` for the app `client_id` and the server at `url`.
+    pub fn set_client_secret(&self, key: &str, url: &str, client_id: &str, secret: &str) -> IdeResult<Kept> {
+        let saved = ClientSecret { url: url.into(), client_id: client_id.into(), secret: secret.into() };
+        let text = serde_json::to_string(&saved).map_err(|e| IdeError::internal(e.to_string()))?;
+        self.secrets.set(&client_key(key), &text)
+    }
+
+    pub fn forget_client_secret(&self, key: &str) {
+        self.secrets.delete(&client_key(key));
     }
 
     /// The sign-ins of `servers`, those to another address left out.
@@ -301,7 +337,13 @@ impl McpSignIns {
         let redirect = Url::parse(redirect_uri).ok().filter(|url| url.scheme() == "http" && is_loopback(url));
         redirect.ok_or_else(|| IdeError::invalid("the browser must come back to this computer"))?;
         let found = discover(&target).await?;
-        let (client, redirect_uri) = register(&found.server, redirect_uri).await?;
+        let (client, redirect_uri) = match &target.client_id {
+            Some(id) => {
+                let secret = self.client_secret(&target.key, &target.url, id);
+                (registered_by_hand(&found.server, id, secret), redirect_uri.to_owned())
+            }
+            None => register(&found.server, redirect_uri).await?,
+        };
         let (state, verifier) = (oauth::random(), oauth::random());
         let mut page = found.server.authorization_endpoint.clone();
         {
@@ -416,8 +458,14 @@ impl McpSignIns {
         }))
     }
 
-    /// Keeps the sign-in of a renamed server.
+    /// Keeps the sign-in and the client secret of a renamed server.
     pub fn renamed(&self, from: &str, to: &str) -> IdeResult<()> {
+        if from != to
+            && let Some(secret) = self.secrets.get(&client_key(from))
+        {
+            self.secrets.set(&client_key(to), &secret)?;
+            self.forget_client_secret(from);
+        }
         if from != to
             && let Some(saved) = self.saved(from)
         {
@@ -429,7 +477,7 @@ impl McpSignIns {
         Ok(())
     }
 
-    /// Signs out of the servers of `scope` that are no longer in `names`.
+    /// Signs out of the servers of `scope` that are no longer in `names` and forgets their client secrets.
     pub fn retain<'a>(
         &self,
         scope: McpScope,
@@ -437,6 +485,11 @@ impl McpSignIns {
         names: impl Iterator<Item = &'a String>,
     ) -> Vec<Revocation> {
         let known: Vec<String> = names.map(|name| key(scope, root, name)).collect();
+        for secret in self.secrets.keys(&client_key(&scope_prefix(scope, root))) {
+            if !known.iter().any(|key| client_key(key) == secret) {
+                self.secrets.delete(&secret);
+            }
+        }
         let mut kept = self.secrets.keys(&scope_prefix(scope, root));
         kept.retain(|key| !known.contains(key));
         kept.iter().filter_map(|key| self.sign_out(key)).collect()
@@ -712,13 +765,25 @@ async fn authorization_server(http: &reqwest::Client, issuer: &str, local: bool)
     Err(IdeError::unavailable("The server doesn't say where to sign in. Add an Authorization header instead."))
 }
 
+/// The app the user registered at `server`.
+fn registered_by_hand(server: &AuthorizationServer, id: &str, secret: Option<String>) -> Client {
+    let offered = |method: &str| server.client_auth.as_ref().is_some_and(|all| all.iter().any(|m| m == method));
+    let auth = match secret {
+        None => ClientAuth::None,
+        Some(_) if offered("client_secret_post") && !offered("client_secret_basic") => ClientAuth::Body,
+        // Every server has to take it that way unless it says otherwise (RFC 8414, 2).
+        Some(_) => ClientAuth::Basic,
+    };
+    Client { id: id.to_owned(), secret, auth }
+}
+
 /// Registers the app at `server` (RFC 7591); the client, and the address the browser is to come
 /// back to as the server knows it.
 async fn register(server: &AuthorizationServer, redirect_uri: &str) -> IdeResult<(Client, String)> {
     let host = server.token_endpoint.host_str().unwrap_or_default();
     let Some(endpoint) = &server.registration_endpoint else {
         return Err(IdeError::unavailable(format!(
-            "{host} doesn't register apps automatically, so OpenIDEA can't sign in there. Add an Authorization header instead."
+            "{host} doesn't register apps automatically. Register OpenIDEA there and enter its client ID in Configure…, or add an Authorization header."
         )));
     };
     let offered = |method: &str| server.client_auth.as_ref().is_some_and(|all| all.iter().any(|m| m == method));

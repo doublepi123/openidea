@@ -613,9 +613,31 @@ function formatImage(node: JSONContent): string {
   return `![${alt.replace(/([\\[\]])/g, "\\$1")}](${formatDestination(src)}${formatTitle(title)})`;
 }
 
+/**
+ * Whether the `mark` at `offset` never starts or ends emphasis: underscores inside a word, as in `snake_case`,
+ * and an asterisk between spaces. In a URL or mail address, the backslash of an underscore stays, as it can be
+ * what keeps that from becoming a link.
+ */
+function isPlainMark(text: string, mark: string, offset: number): boolean {
+  const end = offset + mark.length;
+  if (mark === "*") {
+    let before = offset;
+    while (text[before - 1] === " " || text[before - 1] === "\t") before--;
+    return before < offset && /\S/.test(text[before - 1] ?? "") && /[ \t]/.test(text[end] ?? "");
+  }
+  if (!/[\p{L}\p{N}]$/u.test(text.slice(Math.max(0, offset - 2), offset))) return false;
+  if (!/^[\p{L}\p{N}]/u.test(text.slice(end, end + 2))) return false;
+  let start = offset;
+  while (start > 0 && /\S/.test(text[start - 1]!)) start--;
+  let stop = end;
+  while (stop < text.length && /\S/.test(text[stop]!)) stop++;
+  return !/@|:\/\/|www\./i.test(text.slice(start, offset)) && !/@|:\/\//.test(text.slice(end, stop));
+}
+
 /** `bracket` is written for `[`: `\[` opens math if a `\]` follows. */
 function escapeMarkdownText(text: string, bracket: string, inLink: boolean): string {
-  return text.replace(/[\\*_~`[\]<]/g, (c, offset: number) => {
+  return text.replace(/_+|[\\*~`[\]<]/g, (c, offset: number) => {
+    if (c[0] === "_" || c === "*") return isPlainMark(text, c, offset) ? c : c.replace(/./g, "\\$&");
     if (c === "[") return bracket;
     // Only a link needs its text free of `]`.
     if (c === "]") return inLink ? "&#93;" : c;
@@ -689,6 +711,27 @@ function wrapInMark(inner: string, mark: MarkSpec): string {
   return `[${inner}](${formatDestination(String(mark.attrs?.href ?? ""))}${formatTitle(title)})`;
 }
 
+/** Whether `node` is a URL or mail address that GFM links without any syntax, if what surrounds it allows that. */
+function isBareUrl({ text, marks }: JSONContent): boolean {
+  const specs = (marks as MarkSpec[] | undefined) ?? [];
+  const link = specs.find((m) => m.type === "link");
+  if (!text || !link || link.attrs?.title || specs.some((m) => m.type === "code" || m.type === "literal")) return false;
+  return [text, `http://${text}`, `mailto:${text}`].includes(String(link.attrs?.href));
+}
+
+/** The text of a paragraph, cut where a link starts or ends, to compare. */
+function linkedText(nodes: readonly JSONContent[]): string {
+  const pieces: Array<[text: string, href?: unknown]> = [];
+  for (const { text, marks } of nodes) {
+    if (!text) continue;
+    const href = (marks as MarkSpec[] | undefined)?.find((m) => m.type === "link")?.attrs?.href;
+    const last = pieces.at(-1);
+    if (last && last[1] === href) last[0] += text;
+    else pieces.push([text, href]);
+  }
+  return JSON.stringify(pieces);
+}
+
 /** Writes `source` as it is. With `html`, puts it there and returns a placeholder. */
 function keepHtml(source: string, html?: string[]): string {
   if (!html) return source;
@@ -753,6 +796,7 @@ function restoreHtml(text: string, html: readonly string[], inList: boolean): st
 function serializeTextRun(
   run: readonly JSONContent[],
   bracket: string,
+  bareUrls: boolean,
   html?: string[],
   applied: readonly MarkSpec[] = [],
 ): string {
@@ -762,15 +806,18 @@ function serializeTextRun(
     const marks = (node.marks as MarkSpec[] | undefined) ?? [];
     let outer: MarkSpec | undefined;
     let end = i + 1;
+    const isUrl = bareUrls && isBareUrl(node);
     for (const type of MARK_ORDER) {
       const mark = marks.find((m) => m.type === type);
-      if (!mark || applied.some((m) => sameMark(m, mark))) continue;
+      if (!mark || (isUrl && type === "link") || applied.some((m) => sameMark(m, mark))) continue;
       let stop = i + 1;
       while (stop < run.length && (run[stop]!.marks as MarkSpec[] | undefined)?.some((m) => sameMark(m, mark))) stop++;
       if (!outer || stop > end) [outer, end] = [mark, stop];
     }
     if (outer) {
-      out += wrapInMark(serializeTextRun(run.slice(i, end), bracket, html, [...applied, outer]), outer);
+      out += wrapInMark(serializeTextRun(run.slice(i, end), bracket, bareUrls, html, [...applied, outer]), outer);
+    } else if (isUrl) {
+      out += node.text;
     } else {
       const raw = node.text ?? "";
       const has = (type: MarkSpec["type"]) => marks.some((m) => m.type === type);
@@ -850,6 +897,22 @@ function serializeInline(
 ): string {
   if (!content?.length) return "";
   const nodes = movePunctuationOutside(content);
+  // Next to some text, such as a letter, a URL needs the syntax of a link. GitHub links none after a letter.
+  const urls = nodes.flatMap((node, i) => (isBareUrl(node) ? [nodes[i - 1]?.text ?? ""] : []));
+  if (urls.length && !urls.some((before) => /[a-z]$/i.test(before))) {
+    const out = serializeInlineNodes(nodes, place, true);
+    const source = place === "tableCell" ? out.replaceAll("\\|", "|") : out;
+    const parsed = convertInlineTokens(lexer.Lexer.lexInline(source, lexer.defaults));
+    if (linkedText(parsed) === linkedText(nodes)) return out;
+  }
+  return serializeInlineNodes(nodes, place, false);
+}
+
+function serializeInlineNodes(
+  nodes: readonly JSONContent[],
+  place: "paragraph" | "listItem" | "heading" | "tableCell",
+  bareUrls: boolean,
+): string {
   // Code and math are written as they are, and the alt text of an image needs its `]` escaped.
   const closesMath =
     JSON.stringify(nodes).includes("\\\\]") ||
@@ -862,7 +925,7 @@ function serializeInline(
     if (node.type === "text") {
       let end = i + 1;
       while (nodes[end]?.type === "text") end++;
-      out += serializeTextRun(nodes.slice(i, end), bracket, html);
+      out += serializeTextRun(nodes.slice(i, end), bracket, bareUrls, html);
       i = end - 1;
       continue;
     }

@@ -147,8 +147,16 @@ impl Logins {
             Ok(if password { secret } else { user })
         };
         // A login nobody waits for any more is thrown away, and so is its question.
-        let reply = self.waited(request.id).run_until_cancelled(settle).await;
-        self.waited.lock().remove(&request.id);
+        self.until_dropped(request.id, settle).await
+    }
+
+    pub(crate) async fn until_dropped<T>(
+        &self,
+        id: u64,
+        reply: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        let reply = self.waited(id).run_until_cancelled(reply).await;
+        self.waited.lock().remove(&id);
         reply.unwrap_or(Err(String::new()))
     }
 }
@@ -157,6 +165,8 @@ impl Logins {
 
 #[cfg(unix)]
 pub use container::{add_identity, run_askpass, serve, set_up};
+#[cfg(unix)]
+pub(crate) use container::{folder, next_id};
 
 #[cfg(unix)]
 mod container {
@@ -171,7 +181,6 @@ mod container {
     use std::sync::atomic::{AtomicU64, Ordering};
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     const SOCKET: &str = "git-login.sock";
     const MAX_REQUEST: u64 = 16 << 10;
     /// Longer than the desktop's own limits: for one that hangs.
@@ -179,8 +188,14 @@ mod container {
     const NOT_CONNECTED: &str =
         "OpenIDEA is not connected to this container, so your computer's Git logins are not available.";
 
+    /// The ID of a request to the desktop.
+    pub(crate) fn next_id() -> u64 {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
     /// The server's private folder. Only in a dev container the desktop started.
-    fn folder(base: &Path) -> Option<PathBuf> {
+    pub(crate) fn folder(base: &Path) -> Option<PathBuf> {
         std::env::var_os(crate::environment::LIFECYCLE_DONE_ENV)?;
         Some(crate::daemon::host_paths(base).ok()?.socket.parent()?.to_owned())
     }
@@ -262,7 +277,7 @@ mod container {
                     let got = timeout(Duration::from_secs(10), read.read_line(&mut line)).await;
                     let request = got.ok().and_then(|_| serde_json::from_str::<LoginRequest>(&line).ok());
                     let Some(mut request) = request else { return };
-                    request.id = NEXT.fetch_add(1, Ordering::Relaxed);
+                    request.id = next_id();
                     let reply: LoginReply = match window_of(&host, peers.as_ref(), &request.folder) {
                         None => Err(NOT_CONNECTED.into()),
                         Some(peer) => tokio::select! {

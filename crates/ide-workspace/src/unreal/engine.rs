@@ -47,7 +47,7 @@ fn enclosing(project: &Path) -> Option<EngineInstall> {
 }
 
 /// `5.9.1`, from the engine's `Build.version`.
-fn version(root: &Path) -> Option<String> {
+pub(super) fn version(root: &Path) -> Option<String> {
     let text = std::fs::read_to_string(root.join("Engine/Build/Build.version")).ok()?;
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
     let part = |name: &str| json.get(name)?.as_u64();

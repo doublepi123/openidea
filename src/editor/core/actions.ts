@@ -29,7 +29,7 @@ import { syntaxTree, toggleFold } from "@codemirror/language";
 import { acceptCompletion, completionStatus, moveCompletionSelection } from "@codemirror/autocomplete";
 import { executeAction, registerActions, type Action, type ActionContext } from "@/platform/actions";
 import { getContext, type ContextKeys } from "@/platform/context";
-import { activeEditor, focusedCellEditor, focusedDiffPane, revealDiffPosition } from "@/editor/api";
+import { activeEditor, appliesInDiff, focusedCellEditor, focusedDiffPane, revealDiffPosition } from "@/editor/api";
 import { focusedSoftWrapSurface } from "@/workbench/softWrap";
 import {
   resetSurfaceFontZoom,
@@ -1034,7 +1034,8 @@ function showContextMenuAtFocus() {
   at(target, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
 }
 
-export function registerEditorActions(): () => void {
+/** `scope`: a window without editor tabs (Show Diff in New Window) has only the actions that act on a diff pane. */
+export function registerEditorActions(scope: "all" | "diff" = "all"): () => void {
   const ctrl = editorController();
   const cycleTabs = (delta: 1 | -1) => {
     const tw = useToolWindowLayout.getState().focused;
@@ -1174,7 +1175,7 @@ export function registerEditorActions(): () => void {
       } else withTextView(run, false)();
     },
   });
-  return registerActions([
+  const actions: Action[] = [
     schemeSwitch("editor.toggleSemanticHighlighting", "Semantic Highlighting", "semanticHighlighting", [
       "rainbow variables",
       "rainbow identifiers",
@@ -2562,5 +2563,6 @@ export function registerEditorActions(): () => void {
             : undefined,
         ),
     },
-  ]);
+  ];
+  return registerActions(scope === "diff" ? actions.filter(appliesInDiff) : actions);
 }

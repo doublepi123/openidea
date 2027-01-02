@@ -56,7 +56,11 @@ export interface McpBackend {
    * Signs in to a remote server in the web browser; `onPage` gets the page that opened there, and
    * `take` where the user has to bring the address the browser ends up at.
    */
-  signIn?(id: string, onPage: (url: string, take?: TakeAddress) => void, signal: AbortSignal): Promise<McpSignIn[]>;
+  signIn?(
+    server: McpServer,
+    onPage: (url: string, take?: TakeAddress) => void,
+    signal: AbortSignal,
+  ): Promise<McpSignIn[]>;
   signOut?(id: string): Promise<McpSignIn[]>;
   listBuiltinTools?(): Promise<McpProbeResult>;
   builtinStatus?(): Promise<McpServerStatus | null>;
@@ -67,13 +71,13 @@ export interface McpBackend {
 
 /** The project's host talks to the authorization server and keeps the tokens. */
 async function signIn(
-  id: string,
+  { id, oauth }: McpServer,
   onPage: (url: string, take?: TakeAddress) => void,
   signal: AbortSignal,
 ): Promise<McpSignIn[]> {
   const page = (redirectUri: string) => call(commands.agentMcpSignInStart(id, redirectUri));
   const inBrowser = canSignInInBrowser() ? signInInBrowser : signInByAddress;
-  const { query } = await inBrowser({ page, onPage, signal });
+  const { query } = await inBrowser({ port: oauth?.callbackPort ?? 0, page, onPage, signal });
   return call(commands.agentMcpSignInFinish(id, query));
 }
 

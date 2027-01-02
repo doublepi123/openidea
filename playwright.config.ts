@@ -43,6 +43,7 @@ export default defineConfig({
         "markdownMermaidLink.spec.ts",
         "selectionDomDuringDrag.spec.ts",
         "agentChipAlignment.spec.ts",
+        "agentComposerScrollbarWrap.spec.ts",
         "agentInlineReview.spec.ts",
         "agentSelectionDrag.spec.ts",
         "agentSubagentChipFocus.spec.ts",

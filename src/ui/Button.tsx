@@ -86,6 +86,8 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
     <button
       ref={ref}
       type={type}
+      // A toolbar's More Actions menu shows the button's icon.
+      data-icon={icon}
       // Suppress inherited native ancestor `title` tooltips; TooltipHost renders `data-tooltip`.
       title=""
       aria-label={tx(ariaLabel) ?? label}

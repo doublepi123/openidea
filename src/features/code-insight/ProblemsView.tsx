@@ -14,6 +14,7 @@ import { basename, relativeDir, useProject } from "@/platform/project";
 import { diagnosticInspection, isTypoStyled, producerOf, type InspectionRef } from "@/platform/inspections";
 import { problemControls } from "@/platform/inspectionControls";
 import { useToolWindowPanelAnchor } from "@/workbench/toolwindows/store";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import {
   EmptyState,
   Icon,
@@ -23,7 +24,6 @@ import {
   SplitHandle,
   SplitPanel,
   Tabs,
-  Toolbar,
   Tree,
   fileIconName,
   showContextMenu,
@@ -228,7 +228,7 @@ function ProblemsToolbar({
   const show = useProblemsView((s) => s.show);
   const toggle = useProblemsView((s) => s.toggle);
   return (
-    <Toolbar aria-label="Problems actions" orientation={orientation} className={styles.toolbar}>
+    <ToolWindowRail aria-label="Problems actions" orientation={orientation} className={styles.toolbar}>
       <IconButton icon="arrow-up" action="navigate.prevOccurrence" size="small" />
       <IconButton icon="arrow-down" action="navigate.nextOccurrence" size="small" />
       <IconButton icon="expand-all" title="Expand All" size="small" onClick={() => onCollapseAll(false)} />
@@ -248,7 +248,7 @@ function ProblemsToolbar({
         pressed={show.info}
         onClick={() => toggle("info")}
       />
-    </Toolbar>
+    </ToolWindowRail>
   );
 }
 

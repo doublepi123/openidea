@@ -12,6 +12,7 @@ import { openExternalUrl } from "@/platform/openUrl";
 import { basename, relativeDir, useProject } from "@/platform/project";
 import { EmptyState, Icon, IconButton, Spinner, Tabs, Tree, fileIconName, T } from "@/ui";
 import { editorService } from "@/workbench/contributions";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import {
   childNodes,
   formatBody,
@@ -227,7 +228,7 @@ function SchemasView() {
 
   return (
     <div className={styles.view}>
-      <div className={styles.toolbar} role="toolbar" aria-orientation="vertical" aria-label={tx("GraphQL actions")}>
+      <ToolWindowRail className={styles.toolbar} aria-label="GraphQL actions">
         <IconButton icon="plus" size="small" iconSize={16} action="graphql.addConfiguration" />
         <span className={styles.toolbarSep} />
         <IconButton
@@ -269,7 +270,7 @@ function SchemasView() {
           disabled={!roots.length}
           onClick={() => useGraphQL.setState({ expanded: new Set() })}
         />
-      </div>
+      </ToolWindowRail>
       <div className={styles.body}>
         {!projects ? (
           <div className={styles.status} role="status">

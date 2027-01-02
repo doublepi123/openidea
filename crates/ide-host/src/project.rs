@@ -3,6 +3,7 @@
 
 use crate::Host;
 use crate::trust::TrustStore;
+use crate::unreal_database::UnrealDatabase;
 use ide_core::workflow_settings::VcsMappings;
 use ide_core::{CancellationToken, IdeError, IdeEvent, IdeResult, LanguageId, SharedSink};
 use ide_index::ProjectIndex;
@@ -189,6 +190,8 @@ pub struct Project {
     pub(crate) phpstan: Option<Arc<crate::phpstan::Phpstan>>,
     pub(crate) swiftlint: Option<Arc<crate::swiftlint::SwiftLint>>,
     pub(crate) tsc_watch: Option<Arc<crate::tsc_watch::TscWatch>>,
+    /// clangd's compile database of an Unreal Engine project.
+    pub(crate) unreal_database: Option<Arc<UnrealDatabase>>,
     pub(crate) watcher: Arc<Watcher>,
     /// Watchers of the Project Structure content roots outside the project folder.
     pub(crate) content_watchers: Mutex<Vec<(PathBuf, Watcher)>>,
@@ -262,16 +265,25 @@ fn configure_clangd_database(
     cfg: &mut ide_language::LanguageServerConfig,
     root: &Path,
     settings: &ide_core::settings::Settings,
+    unreal: Option<&Arc<UnrealDatabase>>,
 ) {
-    if cfg.name != "clangd" || cfg.args.iter().any(|a| a.starts_with("--compile-commands-dir")) {
+    if cfg.name != "clangd" {
+        return;
+    }
+    let unreal = |wanted: bool| unreal.and_then(|unreal| unreal.clangd_configured(wanted));
+    if cfg.args.iter().any(|a| a.starts_with("--compile-commands-dir")) {
+        unreal(false);
         return;
     }
     let chosen = root.join("compile_commands.json").is_file()
         || std::fs::read_to_string(root.join(".clangd")).is_ok_and(|t| t.contains("CompilationDatabase"));
     if chosen {
+        unreal(false);
         return;
     }
-    let Some(dir) = ide_run::cmake_active_build_dir(root, &settings.cmake, &settings.toolchains) else { return };
+    let cmake = ide_run::cmake_active_build_dir(root, &settings.cmake, &settings.toolchains);
+    let made = unreal(cmake.is_none());
+    let Some(dir) = cmake.or(made) else { return };
     if dir.join("compile_commands.json").is_file() {
         cfg.args.push(format!("--compile-commands-dir={}", dir.display()));
     }
@@ -339,6 +351,7 @@ enum ServerScope {
         member_excludes: MemberExcludes,
         member_java_exclusions: MemberExcludes,
         trusted: Arc<AtomicBool>,
+        unreal_database: Arc<UnrealDatabase>,
     },
     /// Files without a project (LightEdit).
     LooseFiles,
@@ -399,6 +412,10 @@ impl Host {
         scope: ServerScope,
     ) {
         let loose = matches!(scope, ServerScope::LooseFiles);
+        let unreal_database = match &scope {
+            ServerScope::Project { unreal_database, .. } => Some(unreal_database.clone()),
+            ServerScope::LooseFiles => None,
+        };
         let (detected_roots, external_roots, member_excludes, member_java_exclusions, window_trusted) = match scope {
             ServerScope::Project {
                 detected_roots,
@@ -406,6 +423,7 @@ impl Host {
                 member_excludes,
                 member_java_exclusions,
                 trusted,
+                ..
             } => (detected_roots, external_roots, member_excludes, member_java_exclusions, Some(trusted)),
             ServerScope::LooseFiles => Default::default(),
         };
@@ -469,13 +487,21 @@ impl Host {
                     (Some(ext), true) => ide_sdk::apply::WorkspaceTrust::TrustedExternal(ext.as_path()),
                     (None, true) => ide_sdk::apply::WorkspaceTrust::Trusted,
                 };
+                let project_root = root.as_path();
                 let root = member.as_deref().unwrap_or(window_root);
                 let build_cache = caches.join(project_key(window_root)).join("build");
                 if matches!(cfg.name.as_str(), "vue-language-server" | "vtsls" | "typescript-language-server") {
                     configure_vue_release(cfg, &mut effective, root, &data_dir);
                 }
                 ide_sdk::apply::server_launch_overrides(cfg, &effective);
-                ide_sdk::apply::configure_server_with_trust(cfg, root, server_root, &effective, workspace_trust);
+                ide_sdk::apply::configure_server_with_trust_for_project(
+                    cfg,
+                    project_root,
+                    root,
+                    server_root,
+                    &effective,
+                    workspace_trust,
+                );
                 if matches!(cfg.name.as_str(), ide_sdk::docker::MODERN_SERVER | ide_sdk::docker::LEGACY_SERVER) {
                     let docker_bin = ide_docker::docker_executable();
                     let docker_env = dockerfile_server_env(&data_dir);
@@ -488,7 +514,9 @@ impl Host {
                         &docker_env,
                     );
                 }
-                configure_clangd_database(cfg, root, &effective);
+                // The database is made for the open folder, not for a project attached to it.
+                let unreal = unreal_database.as_ref().filter(|_| root == window_root);
+                configure_clangd_database(cfg, root, &effective, unreal);
                 ide_sdk::json_schemas::configure(cfg, root, &effective.json_schemas);
                 crate::ts_code_style::configure(cfg, server_root, &effective);
                 crate::ts_code_style::configure_inlay_hints(cfg, &effective);
@@ -600,7 +628,13 @@ impl Host {
                         lang_level,
                     );
                     let generated_workspace = !cfg.args.iter().any(|arg| arg == "-data");
-                    ide_sdk::apply::configure_gradle_runtime(cfg, root, server_root, &effective);
+                    ide_sdk::apply::configure_gradle_runtime_for_project(
+                        cfg,
+                        project_root,
+                        root,
+                        server_root,
+                        &effective,
+                    );
                     ide_sdk::java::configure_jdtls(
                         cfg,
                         server_root,
@@ -670,7 +704,7 @@ impl Host {
                 ide_sdk::apply::server_protocol_overrides(cfg, &effective);
                 ide_tools::Tools::configure_node_server(&data_dir, cfg, server_root, &effective.tool_downloads);
                 #[cfg(unix)]
-                crate::android_env::kotlin::configure(cfg, root, server_root, &build_cache, &effective);
+                crate::android_env::kotlin::configure(cfg, project_root, root, server_root, &build_cache, &effective);
                 // After the overrides: the PHP version they may set decides the storage.
                 ide_sdk::php::configure_intelephense_storage(cfg, &data_dir);
                 let java = effective.editor.code_style.languages.get("java");
@@ -979,6 +1013,10 @@ impl Host {
                 !is_workspace && (settings.effective().languages.java.jdtls_shared || linked.found())
             }));
         }
+        let closed = CancellationToken::new();
+        let unreal_database =
+            UnrealDatabase::new(root.clone(), build_cache.clone(), sink.clone(), trusted.clone(), closed.clone());
+        unreal_database.attach(&lsp);
         self.configure_language_servers(
             &lsp,
             &root,
@@ -991,6 +1029,7 @@ impl Host {
                 member_excludes: member_excludes.clone(),
                 member_java_exclusions: member_java_exclusions.clone(),
                 trusted: trusted.clone(),
+                unreal_database: unreal_database.clone(),
             },
         );
         let syntax = Arc::new(SyntaxCache::new(self.syntax()));
@@ -1005,7 +1044,6 @@ impl Host {
             runtime: self.runtime.clone(),
             trusted: trusted.clone(),
         }));
-        let closed = CancellationToken::new();
         let unity_editor = UnityEditor::new(root.clone(), sink.clone(), trusted.clone(), closed.clone());
         let unity_pipeline = UnityPipeline::new(root.clone(), sink.clone(), trusted.clone(), closed.clone());
         documents.add_observer(Arc::new(UnityObserver { editor: unity_editor.clone(), settings: settings.clone() }));
@@ -1081,6 +1119,7 @@ impl Host {
             let window = window.to_owned();
             let kotlin_bridge = kotlin_bridge.clone();
             let phpstan = phpstan.clone();
+            let unreal_database = unreal_database.clone();
             let swiftlint = swiftlint.clone();
             let repos = repos.clone();
             let git_metadata = git_metadata.clone();
@@ -1153,6 +1192,7 @@ impl Host {
                     index.update(&reported(batch, &changed, &ignored), &reported(batch, &batch.removed, &ignored_gone));
                     kotlin_bridge.files_changed(changed.iter().chain(&batch.removed));
                     phpstan.files_removed(batch.removed.iter());
+                    unreal_database.files_changed(&batch.created, &batch.modified, &batch.removed);
                     swiftlint.files_removed(batch.removed.iter());
                     lsp.project_files_changed(batch.created.iter().chain(&batch.removed));
                     watched_files_changed(&lsp, batch);
@@ -1701,6 +1741,7 @@ impl Host {
             phpstan: Some(phpstan),
             swiftlint: Some(swiftlint),
             tsc_watch: Some(tsc_watch),
+            unreal_database: Some(unreal_database),
             watcher,
             content_watchers: Mutex::new(content_watchers),
             lsp_watchers: Mutex::default(),
@@ -2289,6 +2330,7 @@ impl Host {
             phpstan: None,
             swiftlint: None,
             tsc_watch: None,
+            unreal_database: None,
             watcher: Arc::new(watcher),
             content_watchers: Mutex::new(Vec::new()),
             lsp_watchers: Mutex::default(),
@@ -6248,7 +6290,7 @@ mod clangd_database_tests {
             Some(vec![CMakeProfile { name: "Debug".into(), build_type: "Debug".into(), ..Default::default() }]);
         let args = |settings: &Settings, cfg: ide_language::LanguageServerConfig| {
             let mut cfg = cfg;
-            configure_clangd_database(&mut cfg, root, settings);
+            configure_clangd_database(&mut cfg, root, settings, None);
             cfg.args
         };
         // Not configured yet: clangd searches by itself.
@@ -6271,7 +6313,7 @@ mod clangd_database_tests {
         // Other servers, and projects without profiles, are not touched.
         let mut other = clangd(&[]);
         other.name = "ccls".into();
-        configure_clangd_database(&mut other, root, &settings);
+        configure_clangd_database(&mut other, root, &settings, None);
         assert!(other.args.is_empty());
         assert!(args(&Settings::default(), clangd(&[])).is_empty());
     }

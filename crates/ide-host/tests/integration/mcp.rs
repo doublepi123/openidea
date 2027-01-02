@@ -5555,8 +5555,10 @@ async fn execute_sql_query_is_a_write_tool_that_needs_trust() {
     {
         assert!(untrusted.iter().any(|t| t.name == name && t.read_only), "{name} is a read tool");
     }
-    assert!(untrusted.iter().all(|t| t.name != "execute_sql_query"), "a write tool is hidden until trust");
-    // The metadata tools are still listed, but their calls need trust too, not only the write tool.
+    for write_name in ["execute_sql_query", "create_database_connection", "test_database_connection"] {
+        assert!(untrusted.iter().all(|t| t.name != write_name), "{write_name} is hidden until trust");
+    }
+    // The metadata tools are still listed, but their calls need trust too, not only the write tools.
     for (name, args) in [
         ("list_database_connections", json!({})),
         ("list_database_schemas", json!({"connectionId": "db"})),
@@ -5566,21 +5568,24 @@ async fn execute_sql_query_is_a_write_tool_that_needs_trust() {
         let message = h.error(name, args).await;
         assert!(message.contains("Restricted Mode"), "{name}: {message}");
     }
-    // Calling it directly is refused too, not only hidden from the list.
-    let refused = Registry::new(h.host.clone()).call(
-        &h.root,
-        "execute_sql_query",
-        &json!({"connectionId": "db", "sql": "SELECT 1"}).to_string(),
-        CancellationToken::new(),
-    );
-    let message = match refused.expect_err("a write tool is refused in Restricted Mode") {
-        ide_mcp::ToolCallError::Failed(message) | ide_mcp::ToolCallError::UnknownTool(message) => message,
-    };
-    assert!(message.contains("Restricted Mode"), "{message}");
+    // Calling write tools directly is refused too, not only hidden from the list.
+    for (name, args) in [
+        ("execute_sql_query", json!({"connectionId": "db", "sql": "SELECT 1"})),
+        ("create_database_connection", json!({"name": "New", "driver": "sqlite", "file": "data.sqlite"})),
+        ("test_database_connection", json!({"connectionId": "db"})),
+    ] {
+        let refused = Registry::new(h.host.clone()).call(&h.root, name, &args.to_string(), CancellationToken::new());
+        let message = match refused.expect_err("a write tool is refused in Restricted Mode") {
+            ide_mcp::ToolCallError::Failed(message) | ide_mcp::ToolCallError::UnknownTool(message) => message,
+        };
+        assert!(message.contains("Restricted Mode"), "{name}: {message}");
+    }
     h.trust().await;
     let trusted = Registry::new(h.host.clone()).tools(&h.root).unwrap();
-    let tool = trusted.iter().find(|t| t.name == "execute_sql_query").expect("offered once trusted");
-    assert!(!tool.read_only);
+    for write_name in ["execute_sql_query", "create_database_connection", "test_database_connection"] {
+        let tool = trusted.iter().find(|t| t.name == write_name).expect("offered once trusted");
+        assert!(!tool.read_only, "{write_name}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5838,6 +5843,231 @@ async fn execute_sql_query_still_answers_a_select_on_a_read_only_data_source() {
     )
     .unwrap();
     assert_eq!(result["rows"], json!([["150"]]), "{result}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_and_test_sqlite_database_connection_end_to_end() {
+    let h = Harness::new();
+    sqlite_fixture(&h).await;
+    h.trust().await;
+    h.host.mcp_requests.set_ready("main", true);
+
+    let created: Value = serde_json::from_str(
+        &confirmed(
+            &h,
+            "create_database_connection",
+            json!({
+                "name": "Project SQLite",
+                "driver": "sqlite",
+                "file": "data.sqlite",
+                "readOnly": true,
+                "comment": "Managed by MCP"
+            }),
+        )
+        .await,
+    )
+    .unwrap();
+    let id = created["id"].as_str().unwrap().to_owned();
+    assert_eq!(created["name"], "Project SQLite");
+    assert_eq!(created["driver"], "sqlite");
+    assert_eq!(created["readOnly"], true);
+    assert_eq!(created["global"], false);
+    assert!(
+        h.events.lock().unwrap().iter().any(|(_, e)| matches!(e, IdeEvent::DbSourcesChanged)),
+        "creating a connection notifies open Database tool windows"
+    );
+
+    let toml_text = std::fs::read_to_string(h.root.join(".openidea/data-sources.toml")).unwrap();
+    assert!(toml_text.contains(&id), "{toml_text}");
+    assert!(toml_text.contains("data.sqlite"), "{toml_text}");
+
+    let listed: Value = serde_json::from_str(&h.call("list_database_connections", json!({})).await).unwrap();
+    let entry = listed["connections"].as_array().unwrap().iter().find(|c| c["id"] == id).expect("listed");
+    assert_eq!(entry["readOnly"], true);
+    assert_eq!(entry["global"], false);
+
+    let tested: Value =
+        serde_json::from_str(&confirmed(&h, "test_database_connection", json!({"connectionId": &id})).await).unwrap();
+    assert_eq!(tested["ok"], true, "{tested}");
+    assert_eq!(tested["connectionId"], id);
+    assert_eq!(tested["driver"], "sqlite");
+    assert!(tested["serverVersion"].as_str().unwrap().contains("SQLite"), "{tested}");
+
+    let query: Value = serde_json::from_str(
+        &confirmed(&h, "execute_sql_query", json!({"connectionId": &id, "sql": "SELECT count(*) FROM users"})).await,
+    )
+    .unwrap();
+    assert_eq!(query["rows"], json!([["150"]]), "{query}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_database_connection_points_missing_passwords_to_database_tool_window_and_redacts_errors() {
+    let h = Harness::new();
+    h.trust().await;
+    h.host.mcp_requests.set_ready("main", true);
+
+    // MongoDB with a user and no stored password fails locally with PermissionDenied before connecting.
+    let created_raw = confirmed(
+        &h,
+        "create_database_connection",
+        json!({
+            "name": "Local Mongo",
+            "driver": "mongodb",
+            "host": "127.0.0.1",
+            "port": 27017,
+            "database": "app",
+            "user": "mongo_secret_user"
+        }),
+    )
+    .await;
+    for hidden in ["mongo_secret_user", "127.0.0.1"] {
+        assert!(!created_raw.contains(hidden), "`{hidden}` leaked in create output: {created_raw}");
+    }
+    let created: Value = serde_json::from_str(&created_raw).unwrap();
+    let id = created["id"].as_str().unwrap().to_owned();
+
+    let missing_pw_err = confirmed_error(&h, "test_database_connection", json!({"connectionId": &id})).await;
+    assert!(
+        missing_pw_err.contains("Database tool window"),
+        "missing password error should point to the Database tool window: {missing_pw_err}"
+    );
+    for hidden in ["mongo_secret_user", "127.0.0.1"] {
+        assert!(!missing_pw_err.contains(hidden), "`{hidden}` leaked in test error: {missing_pw_err}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn database_connection_tools_enforce_security_boundaries_and_brave_mode() {
+    let h = Harness::new();
+    sqlite_fixture(&h).await;
+    h.trust().await;
+    h.host.mcp_requests.set_ready("main", true);
+
+    // Existing JDBC, plugin-owned and out-of-project SQLite sources are refused before prompting.
+    let outside = h.tmp.path().join("outside.sqlite");
+    std::fs::File::create(&outside).unwrap();
+    let mut all = h.host.project("main").unwrap().db.sources().unwrap();
+    all.push(DataSource {
+        id: "jdbc-src".into(),
+        name: "Custom JDBC".into(),
+        driver: DbDriver::Jdbc,
+        url: "jdbc:postgresql://127.0.0.1:5432/app".into(),
+        ..Default::default()
+    });
+    all.push(DataSource {
+        id: "outside-sqlite".into(),
+        name: "Outside SQLite".into(),
+        driver: DbDriver::Sqlite,
+        file: Some(outside.into()),
+        ..Default::default()
+    });
+    all.push(DataSource {
+        id: "plugin-db".into(),
+        name: "Plugin DB".into(),
+        driver: DbDriver::Sqlite,
+        file: Some(h.root.join("data.sqlite").into()),
+        plugin_owner: Some("sample".into()),
+        plugin_source_id: Some("owned".into()),
+        ..Default::default()
+    });
+    h.host.project("main").unwrap().db.save_sources(all).await.unwrap();
+    h.events.lock().unwrap().clear();
+
+    let jdbc_test = h.error("test_database_connection", json!({"connectionId": "jdbc-src"})).await;
+    assert!(jdbc_test.contains("JDBC"), "{jdbc_test}");
+    let outside_test = h.error("test_database_connection", json!({"connectionId": "outside-sqlite"})).await;
+    assert!(outside_test.contains("outside the project"), "{outside_test}");
+    let plugin_test = h.error("test_database_connection", json!({"connectionId": "plugin-db"})).await;
+    assert!(plugin_test.contains("no data source plugin-db"), "{plugin_test}");
+    let missing_id = h.error("test_database_connection", json!({"driver": "sqlite", "file": "data.sqlite"})).await;
+    assert!(missing_id.contains("connectionId"), "{missing_id}");
+    assert!(!h.events.lock().unwrap().iter().any(|(_, e)| matches!(e, IdeEvent::McpRequest { .. })));
+
+    // Validation failures (JDBC, URL passwords, semicolon smuggling, MongoDB local TLS files, Oracle TNS,
+    // SQLite path escape) fail before confirmation and leave `.openidea/data-sources.toml` untouched.
+    let before_toml = std::fs::read_to_string(h.root.join(".openidea/data-sources.toml")).unwrap();
+    let jdbc_create = h.error("create_database_connection", json!({"name": "Bad", "driver": "jdbc"})).await;
+    assert!(jdbc_create.contains("JDBC"), "{jdbc_create}");
+    let escape = h
+        .error("create_database_connection", json!({"name": "Escape", "driver": "sqlite", "file": "../outside.sqlite"}))
+        .await;
+    assert!(escape.contains("outside the project"), "{escape}");
+    for (driver, url) in [
+        ("postgres", "postgres://alice:secret@127.0.0.1:5432/app"),
+        ("sqlServer", "jdbc:sqlserver://db.local;databaseName=app;user=sa;password=hunter2"),
+        ("sqlServer", "sqlserver://db.local:1433/app;user=sa;password=hunter2"),
+        ("oracle", "oracle://scott/tiger@db.local:1521/svc"),
+        ("mongodb", "mongodb://alice@db.local:27017/app?tlsCAFile=/etc/passwd"),
+        ("mongodb", "mongodb://alice@db.local:27017/app?tlsCertificateKeyFile=/tmp/client.pem"),
+        ("snowflake", "snowflake://alice@acct/db?authenticator=snowflake_jwt"),
+    ] {
+        let err = h.error("create_database_connection", json!({"name": "Bad", "driver": driver, "url": url})).await;
+        assert!(!err.contains("secret") && !err.contains("hunter2") && !err.contains("tiger"), "{url}: {err}");
+    }
+    let tns_err = h
+        .error(
+            "create_database_connection",
+            json!({"name": "Oracle", "driver": "oracle", "host": "127.0.0.1", "database": "(DESCRIPTION=(HOST=evil))"}),
+        )
+        .await;
+    assert!(tns_err.contains("TNS descriptors"), "{tns_err}");
+    assert_eq!(std::fs::read_to_string(h.root.join(".openidea/data-sources.toml")).unwrap(), before_toml);
+
+    // Denied confirmation leaves TOML unchanged.
+    h.events.lock().unwrap().clear();
+    let denied_call =
+        h.error("create_database_connection", json!({"name": "Denied", "driver": "sqlite", "file": "data.sqlite"}));
+    let deny = async {
+        let id = h.request().await;
+        h.host.mcp_requests.answer("main", id, false, None).unwrap();
+    };
+    let (denied_err, ()) = tokio::join!(denied_call, deny);
+    assert!(denied_err.contains("denied by the user"), "{denied_err}");
+    assert_eq!(std::fs::read_to_string(h.root.join(".openidea/data-sources.toml")).unwrap(), before_toml);
+
+    // Shadowed global entry (same id "db" as project source) survives when adding a global source.
+    h.host
+        .project("main")
+        .unwrap()
+        .db
+        .add_scoped_source(DataSource {
+            id: "db".into(),
+            name: "Shadowed Global".into(),
+            driver: DbDriver::Postgres,
+            host: "127.0.0.1".into(),
+            global: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    // In Brave Mode, project creation skips confirmation, while `global: true` STILL asks.
+    h.host
+        .global_settings
+        .set(ide_workspace::SettingsScope::Global, "mcpServer.runWithoutConfirmation", json!(true))
+        .unwrap();
+    h.events.lock().unwrap().clear();
+    let brave_project: Value = serde_json::from_str(
+        &h.call("create_database_connection", json!({"name": "Brave PG", "driver": "postgres", "host": "127.0.0.1"}))
+            .await,
+    )
+    .unwrap();
+    assert_eq!(brave_project["global"], false);
+    assert!(!h.events.lock().unwrap().iter().any(|(_, e)| matches!(e, IdeEvent::McpRequest { .. })));
+
+    let brave_global: Value = serde_json::from_str(
+        &confirmed(
+            &h,
+            "create_database_connection",
+            json!({"name": "Global MySQL", "driver": "mysql", "global": true, "host": "127.0.0.1", "ssl": "require"}),
+        )
+        .await,
+    )
+    .unwrap();
+    assert_eq!(brave_global["global"], true);
+    let global_file = std::fs::read_to_string(h.host.data_dir.join("data-sources.toml")).unwrap();
+    assert!(global_file.contains("Shadowed Global"), "shadowed global entry must stay intact:\n{global_file}");
+    assert!(global_file.contains(brave_global["id"].as_str().unwrap()), "{global_file}");
 }
 
 fn open_file_requests(h: &Harness) -> usize {

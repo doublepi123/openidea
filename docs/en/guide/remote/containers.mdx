@@ -117,7 +117,24 @@ Fetch, pull and push over HTTPS use the logins of your computer, in the Commit w
 
 A name or email that the container doesn't have is added to the global Git config there when you open it, for the whole container. What the container says itself counts, also when it is only for some folders. Nothing is added when its system Git config has settings for some folders (`includeIf`), or when it sets `GIT_CONFIG_GLOBAL`. If two projects with different emails share a container, commits use the email of the one you opened first, unless the container or the repository sets its own.
 
-To turn this off, clear **Let dev containers use my Git logins, name and email** in **Settings › Version Control › Git**. A name or email already added stays in the container. SSH keys are not shared.
+### SSH keys
+
+`ssh`, Git over SSH and everything else that OpenIDEA starts in the container can use the keys in your computer's SSH agent. This is for containers of local projects, not yet for those on an SSH host. Until you allow it, they find an agent without keys. When something first asks for a key, OpenIDEA asks you whether this project's container may use them, also if you already allowed your Git logins:
+
+- Nothing in the container waits for your answer. If the first push failed, choose **Allow** and push again.
+- The question names the program that asked, and the server if it was `ssh`. Your answer is remembered for the project. Change or forget it in **Settings › Version Control › Git**. That applies at once.
+- The question stays until you answer it or close the window. If you close the question with Esc, it comes back when something asks for a key again, after one minute at the earliest.
+- The keys stay on your computer. The container can list them and have your agent sign with them. It can't add, remove or lock keys. Once no window of the container is open, it can't use them any more.
+- While a window is open, any program in the container that runs as the same user can use your keys for any server. Allow it only for containers you trust. Keys that you added with `ssh-add -h` stay limited to their servers.
+- OpenIDEA uses the agent that `ssh` on your computer uses for all hosts: `IdentityAgent` under `Host *` in `~/.ssh/config`, otherwise `SSH_AUTH_SOCK` as your login shell sets it, and the OpenSSH agent on Windows. It is looked up once per window. If that agent has no keys, OpenIDEA doesn't ask. Add one with `ssh-add`.
+- If the container or project sets `SSH_AUTH_SOCK`, OpenIDEA stays out of it.
+- A script in the container that starts an SSH agent only if `SSH_AUTH_SOCK` is empty no longer starts one, even if you never choose **Allow**. Its `ssh-add` then fails with "agent refused operation". Let the script always start an agent, or set `SSH_AUTH_SOCK` in the container to the agent it should use.
+- If several projects are open in one container, a program belongs to the one whose folder it, or the program that started it, runs in. Others get no keys.
+- Keys added with `ssh-add -h` are only shown to `ssh` itself. If you have no others, connect with `ssh` to be asked.
+
+The container has its own `known_hosts`. Connect to a new server from the container's terminal once to accept its host key. Until then, Git in the Commit window fails with "Host key verification failed".
+
+To turn off logins and keys for all dev containers, clear **Let dev containers use my Git logins, SSH keys, name and email** in **Settings › Version Control › Git**. A name or email already added stays in the container.
 
 ### Limits
 

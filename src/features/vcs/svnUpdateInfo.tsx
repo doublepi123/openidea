@@ -13,6 +13,7 @@ import { tx, useI18n } from "@/platform/i18n";
 import { call, commands, nextRequestId } from "@/platform/ipc";
 import { fileIconName, IconButton, showContextMenu, T, Tree } from "@/ui";
 import { editorService, notifications } from "@/workbench/contributions";
+import { ToolWindowRail } from "@/workbench/ToolWindowRail";
 import { openVcsDiff, withChain, type DiffData } from "./diffInput";
 import { selectGitTab } from "./logStore";
 import { errorMessage } from "./ops";
@@ -421,7 +422,7 @@ export function SvnUpdateInfo({ id }: { id: string }) {
 
   return (
     <div className={styles.withSideToolbar}>
-      <div className={styles.sideToolbar} role="toolbar" aria-orientation="vertical" aria-label={tx("Update Info")}>
+      <ToolWindowRail className={styles.sideToolbar} aria-label="Update Info">
         <IconButton
           icon="package"
           title="Group by Packages"
@@ -457,7 +458,7 @@ export function SvnUpdateInfo({ id }: { id: string }) {
             selectGitTab("log");
           }}
         />
-      </div>
+      </ToolWindowRail>
       <div
         className={styles.column}
         onKeyDown={(e) => {

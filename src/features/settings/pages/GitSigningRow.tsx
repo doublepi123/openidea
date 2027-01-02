@@ -11,6 +11,7 @@ import {
   type VcsRoot,
 } from "@/platform/ipc";
 import { basename, useProject } from "@/platform/project";
+import { localGlobalSettings, useRemote } from "@/platform/remote";
 import { Button, Dialog, Select, type SelectOption, T } from "@/ui";
 import { FormGroup, Row, Toggle } from "../components/Form";
 import { useSettingsDialog } from "../model/staging";
@@ -91,6 +92,27 @@ function SigningDialog({ projectRoot, onClose }: { projectRoot: string; onClose:
   );
 }
 
+/** Whether this is the window of a dev container that the user hasn't said yes or no to for the SSH keys. */
+function useUnansweredForKeys(ssh: boolean): boolean {
+  const target = useRemote((s) => s.session?.target);
+  const folder = ssh && target?.kind === "devContainer" ? target.folder : undefined;
+  const [unanswered, setUnanswered] = useState(false);
+  useEffect(() => {
+    if (!folder) return;
+    let live = true;
+    void localGlobalSettings().then(
+      ({ vcs }) =>
+        live && setUnanswered(!!vcs?.git?.shareWithContainers && vcs.git.containerKeys?.[folder] === undefined),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+      setUnanswered(false);
+    };
+  }, [folder]);
+  return unanswered;
+}
+
 function RepositorySigning({
   repo,
   roots,
@@ -159,6 +181,7 @@ function RepositorySigning({
   }, [repo, format, supported]);
 
   const ssh = format === "ssh";
+  const mayAsk = useUnansweredForKeys(ssh);
   const changedFormat = initial && format !== initial.format;
   const changedEnabled = initial && enabled !== initial.enabled;
   const changedKey = enabled && (key !== initial?.key || changedFormat);
@@ -307,6 +330,14 @@ function RepositorySigning({
                   searchable
                 />
               </Row>
+              {mayAsk && shown?.ssh?.every((key) => !key.inAgent) && (
+                <div className={styles.signingHint}>
+                  <T>
+                    To list the keys of your computer's SSH agent here, run ssh-add -l in the container's terminal and
+                    choose Allow.
+                  </T>
+                </div>
+              )}
               {ssh && (
                 <div className={styles.signingHint}>
                   <T>

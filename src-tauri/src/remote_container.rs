@@ -230,7 +230,7 @@ fn spawn(docker: &Path, up: &Up, bin: &str, replace: bool, handler: Arc<dyn Hand
     let program = docker.to_string_lossy();
     Peer::spawn(
         &program,
-        &server_args(up, bin, replace),
+        &server_args(up, bin, replace, true),
         &std::env::temp_dir(),
         &[],
         handler,

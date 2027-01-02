@@ -25,6 +25,7 @@ import { revealSyncBuild, useBuildSync } from "@/platform/buildSync";
 import {
   BUILD_RUNNING,
   followLaunchBuild,
+  refreshUnrealDatabase,
   resetBuildRun,
   startBuild,
   startCompileFile,
@@ -203,6 +204,15 @@ export function activate(): () => void {
         },
       },
       {
+        id: "build.refreshUnrealDatabase",
+        title: "Refresh Unreal Compile Database",
+        description: "Asks UnrealBuildTool again how the project's C++ files are compiled, for code intelligence",
+        category: "Build",
+        when: `${WHEN} && unrealProject`,
+        keywords: ["unreal", "clangd", "compile_commands", "code intelligence", "false errors"],
+        run: () => void refreshUnrealDatabase(),
+      },
+      {
         id: "build.buildArtifacts",
         title: "Build Artifacts",
         description: "Packages the current module's artifacts, or the whole project when no file is active",
@@ -212,7 +222,8 @@ export function activate(): () => void {
         run: ({ arg }) => {
           const options = typeof arg === "object" && arg !== null ? arg : {};
           const activate = !("activate" in options && options.activate === false);
-          const build = startBuild("artifacts", moduleTarget(arg), activate);
+          const title = "title" in options && typeof options.title === "string" ? options.title : null;
+          const build = startBuild("artifacts", moduleTarget(arg), activate, null, title);
           if ("wait" in options && options.wait === true) return build.then(() => undefined);
         },
       },

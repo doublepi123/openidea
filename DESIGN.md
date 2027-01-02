@@ -264,7 +264,9 @@ Quiet and dependable. Components don't call attention to themselves, they behave
 ### Icon Buttons (toolbar actions)
 
 - 20, 24 or 28px square, with 6px corners (4px at 20px). The icon is muted at rest.
-- A tool window's horizontal toolbar has 24px buttons and 20px separators, from the `toolWindowToolbar` class in `src/ui/Toolbar.module.css`. In compact mode they are 20px and 16px. Phones keep their own button sizes, with 16px separators. A vertical toolbar (`toolWindowRail`) keeps 20px buttons.
+- A tool window's toolbar has 24px buttons and 20px separators, from the classes `toolWindowToolbar` (horizontal) and `toolWindowRail` (vertical) in `src/ui/Toolbar.module.css`. In compact mode they are 20px and 16px. Phones keep their own button sizes, with 16px separators.
+- A toolbar that needs more room to show its buttons at the tool window's default size uses `toolWindowToolbarTight` or `toolWindowRailTight`, which have less space between buttons. In compact mode and on phones it keeps the normal spacing.
+- A vertical toolbar that is too short for its buttons shows those that fit and ends with **More Actions** (`⋮`), whose menu lists the others. `src/workbench/ToolWindowRail.tsx` does this; use it for every vertical toolbar.
 - Hover shows the toolbar hover wash (`--bg-toolbar-hover`, a translucent ink) across the full hit target, and the icon turns strong ink. Pressed shows `--bg-toolbar-pressed`.
 - A toggled-on button (`aria-pressed`) shows Selection Wash. The focus ring is drawn 2px inside the button.
 - Tone variants (`danger`, `accent`) recolour only the icon.

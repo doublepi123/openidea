@@ -72,6 +72,11 @@ impl SshManager {
         &self.files
     }
 
+    /// The agent `ssh` uses on this computer unless its configuration names another for a host.
+    pub fn agent_socket(&self) -> Option<PathBuf> {
+        crate::target::agent_socket(self.files.config.as_deref())
+    }
+
     pub fn start_password_migration(&self) {
         self.startup_migration.call_once(|| match self.saved.resolve_legacy(LegacyPasswordAction::Retry) {
             Ok(None) => {}
